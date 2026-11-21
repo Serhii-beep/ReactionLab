@@ -1,17 +1,24 @@
-use crate::{FrameOutcome, GpuContext};
+use crate::{FrameOutcome, GpuContext, GpuSetupError};
 
 pub struct SceneSurface {
     surface: wgpu::Surface<'static>,
     configuration: wgpu::SurfaceConfiguration,
-    view_format: wgpu::TextureFormat,
 }
 
 impl SceneSurface {
-    pub fn new(surface: wgpu::Surface<'static>, gpu: &GpuContext, width: u32, height: u32) -> Self {
+    pub fn new(
+        surface: wgpu::Surface<'static>,
+        gpu: &GpuContext,
+        width: u32,
+        height: u32,
+    ) -> Result<Self, GpuSetupError> {
         let capabilities = surface.get_capabilities(&gpu.adapter);
-        let format =
-            capabilities.formats.iter().copied().find(wgpu::TextureFormat::is_srgb).unwrap_or(capabilities.formats[0]);
-        let view_format = format.add_srgb_suffix();
+        let format = capabilities
+            .formats
+            .iter()
+            .copied()
+            .find(|format| matches!(format, wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Rgba8Unorm))
+            .ok_or(GpuSetupError::NoPlainSurfaceFormat)?;
         let largest_side = gpu.device.limits().max_texture_dimension_2d;
         let configuration = wgpu::SurfaceConfiguration {
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
@@ -22,12 +29,20 @@ impl SceneSurface {
             desired_maximum_frame_latency: 2,
             present_mode: wgpu::PresentMode::AutoVsync,
             alpha_mode: wgpu::CompositeAlphaMode::Auto,
-            view_formats: vec![view_format],
+            view_formats: vec![],
         };
 
         surface.configure(&gpu.device, &configuration);
 
-        Self { surface, configuration, view_format }
+        Ok(Self { surface, configuration })
+    }
+
+    pub fn size(&self) -> (u32, u32) {
+        (self.configuration.width, self.configuration.height)
+    }
+
+    pub fn format(&self) -> wgpu::TextureFormat {
+        self.configuration.format
     }
 
     pub fn resize(&mut self, gpu: &GpuContext, width: u32, height: u32) {
@@ -42,7 +57,11 @@ impl SceneSurface {
         self.surface.configure(&gpu.device, &self.configuration);
     }
 
-    pub fn draw_background(&self, gpu: &GpuContext, color: wgpu::Color) -> FrameOutcome {
+    pub fn present(
+        &self,
+        gpu: &GpuContext,
+        record: impl FnOnce(&mut wgpu::CommandEncoder, &wgpu::TextureView),
+    ) -> FrameOutcome {
         let (frame, suboptimal) = match self.surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(frame) => (frame, false),
             wgpu::CurrentSurfaceTexture::Suboptimal(frame) => (frame, true),
@@ -55,21 +74,10 @@ impl SceneSurface {
             | wgpu::CurrentSurfaceTexture::Occluded
             | wgpu::CurrentSurfaceTexture::Validation => return FrameOutcome::Skipped,
         };
-        let view = frame
-            .texture
-            .create_view(&wgpu::TextureViewDescriptor { format: Some(self.view_format), ..Default::default() });
+        let view = frame.texture.create_view(&wgpu::TextureViewDescriptor::default());
         let mut encoder = gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
 
-        encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some("background"),
-            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: &view,
-                depth_slice: None,
-                resolve_target: None,
-                ops: wgpu::Operations { load: wgpu::LoadOp::Clear(color), store: wgpu::StoreOp::Store },
-            })],
-            ..Default::default()
-        });
+        record(&mut encoder, &view);
         gpu.queue.submit([encoder.finish()]);
         gpu.queue.present(frame);
 

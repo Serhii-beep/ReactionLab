@@ -88,6 +88,11 @@ jobs:
           npm run desktop-tokens
           git diff --exit-code -- ../reaction-lab-desktop/render/src/theme_colors.rs
 
+      - name: Desktop DFG table
+        run: |
+          npm run desktop-dfg
+          git diff --exit-code -- ../reaction-lab-desktop/render/src/dfg_table.rs
+
       - name: Publish the chemistry engine
         run: npm run chemistry
       

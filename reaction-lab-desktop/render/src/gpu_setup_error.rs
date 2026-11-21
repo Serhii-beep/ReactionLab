@@ -4,4 +4,6 @@ pub enum GpuSetupError {
     NoAdapter(#[from] wgpu::RequestAdapterError),
     #[error("The GPU could not create a device.")]
     NoDevice(#[from] wgpu::RequestDeviceError),
+    #[error("The window offers no plain 8-bit format to draw in.")]
+    NoPlainSurfaceFormat,
 }
