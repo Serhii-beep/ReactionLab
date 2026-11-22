@@ -20,10 +20,11 @@ pub(crate) struct BenchFrame {
     fog_color: Vec4,
     fog_near_far: Vec4,
     environment_intensity: Vec4,
+    stage_scale: Vec4,
 }
 
 impl BenchFrame {
-    pub(crate) fn new(camera: &SceneCamera, look: &Look) -> Self {
+    pub(crate) fn new(camera: &SceneCamera, look: &Look, stage_scale: f64) -> Self {
         Self {
             view_projection: camera.view_projection(),
             camera_position: camera.position().extend(1.0),
@@ -35,8 +36,14 @@ impl BenchFrame {
             fill_sky_radiance: radiance(look.fill.sky, look.fill.intensity),
             fill_ground_radiance: radiance(look.fill.ground, look.fill.intensity),
             fog_color: radiance(look.fog.color, 1.0),
-            fog_near_far: Vec4::new(look.fog.near as f32, look.fog.far as f32, 0.0, 0.0),
+            fog_near_far: Vec4::new(
+                (look.fog.near * stage_scale) as f32,
+                (look.fog.far * stage_scale) as f32,
+                0.0,
+                0.0,
+            ),
             environment_intensity: Vec4::new(look.environment_intensity as f32, 0.0, 0.0, 0.0),
+            stage_scale: Vec4::new(stage_scale as f32, 0.0, 0.0, 0.0),
         }
     }
 }

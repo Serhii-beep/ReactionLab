@@ -61,6 +61,7 @@ impl SceneSurface {
         &self,
         gpu: &GpuContext,
         record: impl FnOnce(&mut wgpu::CommandEncoder, &wgpu::TextureView),
+        before_present: impl FnOnce(),
     ) -> FrameOutcome {
         let (frame, suboptimal) = match self.surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(frame) => (frame, false),
@@ -79,6 +80,7 @@ impl SceneSurface {
 
         record(&mut encoder, &view);
         gpu.queue.submit([encoder.finish()]);
+        before_present();
         gpu.queue.present(frame);
 
         if suboptimal {

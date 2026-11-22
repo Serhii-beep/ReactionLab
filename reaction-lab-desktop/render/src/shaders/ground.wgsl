@@ -11,6 +11,7 @@ struct BenchFrame {
     fog_color: vec4<f32>,
     fog_near_far: vec4<f32>,
     environment_intensity: vec4<f32>,
+    stage_scale: vec4<f32>,
 }
 
 struct GroundMaterial {
@@ -32,7 +33,9 @@ struct GroundFragment {
 
 @vertex
 fn vertex_main(@location(0) position: vec3<f32>, @location(1) normal: vec3<f32>) -> GroundFragment {
-    return GroundFragment(frame.view_projection * vec4(position, 1.0), position, normal);
+    let world_position = position * frame.stage_scale.x;
+
+    return GroundFragment(frame.view_projection * vec4(world_position, 1.0), world_position, normal);
 }
 
 @fragment

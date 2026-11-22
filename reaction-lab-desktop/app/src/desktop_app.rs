@@ -47,8 +47,16 @@ impl ApplicationHandler for DesktopApp {
         match event {
             WindowEvent::CloseRequested => event_loop.exit(),
             WindowEvent::Resized(size) => lab_window.resize(size),
+            WindowEvent::ScaleFactorChanged { .. } => lab_window.change_scale_factor(),
+            WindowEvent::Moved(_) => lab_window.move_window(),
             WindowEvent::ThemeChanged(theme) => lab_window.change_theme(theme),
-            WindowEvent::Occluded(false) => lab_window.request_redraw(),
+            WindowEvent::Occluded(false) => lab_window.request_frame(),
+            WindowEvent::ModifiersChanged(modifiers) => lab_window.change_modifiers(modifiers.state()),
+            WindowEvent::CursorMoved { position, .. } => lab_window.move_cursor(position),
+            WindowEvent::MouseInput { state, button, .. } => lab_window.change_button(state, button),
+            WindowEvent::MouseWheel { delta: wheel_movement, .. } => lab_window.scroll(wheel_movement),
+            WindowEvent::Touch(touch) => lab_window.touch(touch),
+            WindowEvent::Focused(false) => lab_window.cancel_gestures(),
             WindowEvent::RedrawRequested => {
                 if let Err(error) = lab_window.draw() {
                     self.stop(event_loop, error);

@@ -2,8 +2,6 @@ pub(crate) struct FrameTargets {
     pub(crate) scene_color: wgpu::TextureView,
     pub(crate) scene_resolve: wgpu::TextureView,
     pub(crate) scene_depth: wgpu::TextureView,
-    pub(crate) width: u32,
-    pub(crate) height: u32,
 }
 
 impl FrameTargets {
@@ -48,12 +46,6 @@ impl FrameTargets {
                 Self::SAMPLE_COUNT,
                 wgpu::TextureUsages::RENDER_ATTACHMENT,
             ),
-            width,
-            height,
         }
-    }
-
-    pub(crate) fn aspect(&self) -> f64 {
-        f64::from(self.width) / f64::from(self.height)
     }
 }

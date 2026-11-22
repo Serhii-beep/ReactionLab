@@ -5,11 +5,9 @@ use crate::frame_targets::FrameTargets;
 use crate::ground::Ground;
 use crate::layout_entries::{sampler_entry, texture_entry, uniform_entry};
 use crate::output_pass::OutputPass;
-use crate::scene_camera::SceneCamera;
-use crate::{FrameOutcome, GpuContext, Look, SceneSurface};
+use crate::{BenchCamera, FrameOutcome, GpuContext, Look, SceneSurface};
 
 pub struct BenchRenderer {
-    camera: SceneCamera,
     targets: FrameTargets,
     frame: wgpu::Buffer,
     frame_bind_group: wgpu::BindGroup,
@@ -21,7 +19,6 @@ impl BenchRenderer {
     pub fn new(gpu: &GpuContext, width: u32, height: u32, output_format: wgpu::TextureFormat) -> Self {
         let device = &gpu.device;
         let targets = FrameTargets::new(device, width, height);
-        let camera = SceneCamera::empty_bench(targets.aspect());
         let linear_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("linear"),
             mag_filter: wgpu::FilterMode::Linear,
@@ -58,7 +55,7 @@ impl BenchRenderer {
         let ground = Ground::new(device, &frame_layout);
         let output_pass = OutputPass::new(device, output_format, &targets.scene_resolve);
 
-        Self { camera, targets, frame, frame_bind_group, ground, output_pass }
+        Self { targets, frame, frame_bind_group, ground, output_pass }
     }
 
     pub fn resize(&mut self, gpu: &GpuContext, width: u32, height: u32) {
@@ -67,16 +64,29 @@ impl BenchRenderer {
         }
 
         self.targets = FrameTargets::new(&gpu.device, width, height);
-        self.camera = SceneCamera::empty_bench(self.targets.aspect());
         self.output_pass.bind_scene(&gpu.device, &self.targets.scene_resolve);
     }
 
-    pub fn draw(&self, gpu: &GpuContext, surface: &SceneSurface, look: &Look) -> FrameOutcome {
-        surface.present(gpu, |encoder, view| self.record(gpu, encoder, view, look))
+    pub fn draw(
+        &self,
+        gpu: &GpuContext,
+        surface: &SceneSurface,
+        look: &Look,
+        camera: &BenchCamera,
+        before_present: impl FnOnce(),
+    ) -> FrameOutcome {
+        surface.present(gpu, |encoder, view| self.record(gpu, encoder, view, look, camera), before_present)
     }
 
-    fn record(&self, gpu: &GpuContext, encoder: &mut wgpu::CommandEncoder, output: &wgpu::TextureView, look: &Look) {
-        let frame = BenchFrame::new(&self.camera, look);
+    fn record(
+        &self,
+        gpu: &GpuContext,
+        encoder: &mut wgpu::CommandEncoder,
+        output: &wgpu::TextureView,
+        look: &Look,
+        camera: &BenchCamera,
+    ) {
+        let frame = BenchFrame::new(&camera.scene_camera(), look, camera.stage_scale());
 
         gpu.queue.write_buffer(&self.frame, 0, bytemuck::bytes_of(&frame));
         self.ground.set_color(&gpu.queue, look.ground);
