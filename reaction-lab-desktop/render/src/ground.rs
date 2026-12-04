@@ -1,11 +1,14 @@
 use glam::Vec4;
 use wgpu::util::DeviceExt;
 
+use crate::QualityTier;
 use crate::frame_targets::FrameTargets;
 use crate::layout_entries::uniform_entry;
 
 pub(crate) struct Ground {
-    pipeline: wgpu::RenderPipeline,
+    high_pipeline: wgpu::RenderPipeline,
+    medium_pipeline: wgpu::RenderPipeline,
+    low_pipeline: wgpu::RenderPipeline,
     vertices: wgpu::Buffer,
     indices: wgpu::Buffer,
     index_count: u32,
@@ -25,6 +28,7 @@ impl Ground {
                 concat!(
                     include_str!("shaders/physical_lighting.wgsl"),
                     include_str!("shaders/cube_uv.wgsl"),
+                    include_str!("shaders/tone_mapping.wgsl"),
                     include_str!("shaders/ground.wgsl"),
                 )
                 .into(),
@@ -39,37 +43,44 @@ impl Ground {
             bind_group_layouts: &[Some(frame_layout), Some(&material_layout)],
             immediate_size: 0,
         });
-        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("ground"),
-            layout: Some(&pipeline_layout),
-            vertex: wgpu::VertexState {
-                module: &shader,
-                entry_point: Some("vertex_main"),
-                compilation_options: wgpu::PipelineCompilationOptions::default(),
-                buffers: &[Some(wgpu::VertexBufferLayout {
-                    array_stride: 24,
-                    step_mode: wgpu::VertexStepMode::Vertex,
-                    attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3],
-                })],
-            },
-            primitive: wgpu::PrimitiveState { cull_mode: Some(wgpu::Face::Back), ..Default::default() },
-            depth_stencil: Some(wgpu::DepthStencilState {
-                format: FrameTargets::DEPTH_FORMAT,
-                depth_write_enabled: Some(true),
-                depth_compare: Some(wgpu::CompareFunction::LessEqual),
-                stencil: wgpu::StencilState::default(),
-                bias: wgpu::DepthBiasState::default(),
-            }),
-            multisample: wgpu::MultisampleState { count: FrameTargets::SAMPLE_COUNT, ..Default::default() },
-            fragment: Some(wgpu::FragmentState {
-                module: &shader,
-                entry_point: Some("fragment_main"),
-                compilation_options: wgpu::PipelineCompilationOptions::default(),
-                targets: &[Some(FrameTargets::COLOR_FORMAT.into())],
-            }),
-            multiview_mask: None,
-            cache: None,
-        });
+        let pipeline = |tier| {
+            let display_referred = if tier == QualityTier::Low { 1.0 } else { 0.0 };
+
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some("ground"),
+                layout: Some(&pipeline_layout),
+                vertex: wgpu::VertexState {
+                    module: &shader,
+                    entry_point: Some("vertex_main"),
+                    compilation_options: wgpu::PipelineCompilationOptions::default(),
+                    buffers: &[Some(wgpu::VertexBufferLayout {
+                        array_stride: 24,
+                        step_mode: wgpu::VertexStepMode::Vertex,
+                        attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3],
+                    })],
+                },
+                primitive: wgpu::PrimitiveState { cull_mode: Some(wgpu::Face::Back), ..Default::default() },
+                depth_stencil: Some(wgpu::DepthStencilState {
+                    format: FrameTargets::DEPTH_FORMAT,
+                    depth_write_enabled: Some(true),
+                    depth_compare: Some(wgpu::CompareFunction::LessEqual),
+                    stencil: wgpu::StencilState::default(),
+                    bias: wgpu::DepthBiasState::default(),
+                }),
+                multisample: wgpu::MultisampleState { count: FrameTargets::scene_samples(tier), ..Default::default() },
+                fragment: Some(wgpu::FragmentState {
+                    module: &shader,
+                    entry_point: Some("fragment_main"),
+                    compilation_options: wgpu::PipelineCompilationOptions {
+                        constants: &[("DISPLAY_REFERRED", display_referred)],
+                        ..Default::default()
+                    },
+                    targets: &[Some(FrameTargets::scene_format(tier).into())],
+                }),
+                multiview_mask: None,
+                cache: None,
+            })
+        };
         let (disc_vertices, disc_indices) = Self::disc();
         let vertices = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("ground vertices"),
@@ -92,7 +103,16 @@ impl Ground {
             entries: &[wgpu::BindGroupEntry { binding: 0, resource: material.as_entire_binding() }],
         });
 
-        Self { pipeline, vertices, indices, index_count: disc_indices.len() as u32, material, material_bind_group }
+        Self {
+            high_pipeline: pipeline(QualityTier::High),
+            medium_pipeline: pipeline(QualityTier::Medium),
+            low_pipeline: pipeline(QualityTier::Low),
+            vertices,
+            indices,
+            index_count: disc_indices.len() as u32,
+            material,
+            material_bind_group,
+        }
     }
 
     pub(crate) fn set_color(&self, queue: &wgpu::Queue, color: wgpu::Color) {
@@ -101,8 +121,14 @@ impl Ground {
         queue.write_buffer(&self.material, 0, bytemuck::bytes_of(&linear));
     }
 
-    pub(crate) fn draw(&self, pass: &mut wgpu::RenderPass<'_>, frame_bind_group: &wgpu::BindGroup) {
-        pass.set_pipeline(&self.pipeline);
+    pub(crate) fn draw(&self, pass: &mut wgpu::RenderPass<'_>, frame_bind_group: &wgpu::BindGroup, tier: QualityTier) {
+        let pipeline = match tier {
+            QualityTier::High => &self.high_pipeline,
+            QualityTier::Medium => &self.medium_pipeline,
+            QualityTier::Low => &self.low_pipeline,
+        };
+
+        pass.set_pipeline(pipeline);
         pass.set_bind_group(0, frame_bind_group, &[]);
         pass.set_bind_group(1, &self.material_bind_group, &[]);
         pass.set_vertex_buffer(0, self.vertices.slice(..));

@@ -16,7 +16,8 @@
     "chemistry": "node tools/publish-chemistry.mjs",
     "check:contrast": "node tools/check-contrast.mjs",
     "desktop-tokens": "node tools/generate-desktop-tokens.mjs",
-    "desktop-dfg": "node tools/generate-desktop-dfg.mjs"
+    "desktop-dfg": "node tools/generate-desktop-dfg.mjs",
+    "desktop-textures": "node tools/generate-desktop-textures.mjs"
   },
   "private": true,
   "packageManager": "npm@11.17.0",

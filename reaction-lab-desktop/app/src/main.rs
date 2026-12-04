@@ -2,6 +2,7 @@
 
 mod desktop_app;
 mod frame_clock;
+mod frame_stats;
 mod lab_window;
 
 use std::error::Error;

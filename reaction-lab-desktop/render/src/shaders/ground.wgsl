@@ -12,6 +12,7 @@ struct BenchFrame {
     fog_near_far: vec4<f32>,
     environment_intensity: vec4<f32>,
     stage_scale: vec4<f32>,
+    exposure: vec4<f32>,
 }
 
 struct GroundMaterial {
@@ -30,6 +31,8 @@ struct GroundFragment {
 @group(0) @binding(2) var linear_sampler: sampler;
 @group(0) @binding(3) var dfg_table: texture_2d<f32>;
 @group(1) @binding(0) var<uniform> ground: GroundMaterial;
+
+override DISPLAY_REFERRED: bool = false;
 
 @vertex
 fn vertex_main(@location(0) position: vec3<f32>, @location(1) normal: vec3<f32>) -> GroundFragment {
@@ -95,8 +98,15 @@ fn fragment_main(fragment: GroundFragment) -> @location(0) vec4<f32> {
 
     let total_diffuse = reflected.direct_diffuse + reflected.indirect_diffuse;
     let total_specular = reflected.direct_specular + reflected.indirect_specular;
+    let outgoing = total_diffuse + total_specular;
     let fog_depth = dot(fragment.world_position - frame.camera_position.xyz, frame.camera_forward.xyz);
     let fog_factor = smoothstep(frame.fog_near_far.x, frame.fog_near_far.y, fog_depth);
 
-    return vec4(mix(total_diffuse + total_specular, frame.fog_color.rgb, fog_factor), 1.0);
+    if DISPLAY_REFERRED {
+        let display = srgb_transfer(aces_filmic(outgoing, frame.exposure.x));
+
+        return vec4(mix(display, frame.fog_color.rgb, fog_factor), 1.0);
+    }
+
+    return vec4(mix(outgoing, frame.fog_color.rgb, fog_factor), 1.0);
 }

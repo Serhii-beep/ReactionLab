@@ -92,6 +92,11 @@ jobs:
         run: |
           npm run desktop-dfg
           git diff --exit-code -- ../reaction-lab-desktop/render/src/dfg_table.rs
+      
+      - name: Desktop lookup textures
+        run: |
+          npm run desktop-textures
+          git diff --exit-code -- ../reaction-lab-desktop/render/assets
 
       - name: Publish the chemistry engine
         run: npm run chemistry

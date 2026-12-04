@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 
 use reaction_lab_render::glam::DVec2;
 use reaction_lab_render::{
-    BenchCamera, BenchRenderer, FrameOutcome, GpuContext, Look, MouseButton, SceneSurface, wgpu,
+    BenchCamera, BenchRenderer, FrameOutcome, GpuContext, Look, MouseButton, QualityGovernor, SceneSurface, wgpu,
 };
 use winit::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
 use winit::event::{ElementState, MouseScrollDelta, Touch, TouchPhase};
@@ -13,6 +13,7 @@ use winit::keyboard::ModifiersState;
 use winit::window::{Theme, Window};
 
 use crate::frame_clock::FrameClock;
+use crate::frame_stats::FrameStats;
 
 pub struct LabWindow {
     window: Arc<Window>,
@@ -21,16 +22,20 @@ pub struct LabWindow {
     bench_renderer: BenchRenderer,
     bench_camera: BenchCamera,
     frame_clock: FrameClock,
+    quality_governor: QualityGovernor,
+    frame_stats: Option<FrameStats>,
     refresh_interval: Option<Duration>,
     look: Look,
     modifiers: ModifiersState,
     cursor: Option<DVec2>,
     needs_present: bool,
+    presented_last_frame: bool,
 }
 
 impl LabWindow {
     const SCROLL_PIXELS_PER_NOTCH: f64 = 100.0;
     const SLOWEST_REFRESH_MILLIHERTZ: u32 = 10_000;
+    const LARGEST_PIXEL_RATIO: f64 = 2.0;
 
     pub fn open(event_loop: &ActiveEventLoop) -> Result<Self, Box<dyn Error>> {
         let attributes = Window::default_attributes()
@@ -45,9 +50,19 @@ impl LabWindow {
         let size = window.inner_size();
         let scene_surface = SceneSurface::new(surface, &gpu, size.width, size.height)?;
         let (width, height) = scene_surface.size();
-        let bench_renderer = BenchRenderer::new(&gpu, width, height, scene_surface.format());
+        let quality_governor = QualityGovernor::default();
+        let frame_stats = FrameStats::from_arguments();
+        let level = quality_governor.level();
+        let resolution_scale = Self::resolution_scale(&window, level.resolution_scale);
+        let mut bench_renderer =
+            BenchRenderer::new(&gpu, width, height, resolution_scale, level.tier, scene_surface.format());
         let viewport = PhysicalSize::new(width, height).to_logical::<f64>(window.scale_factor());
         let bench_camera = BenchCamera::new(viewport.width, viewport.height);
+
+        if frame_stats.is_some() {
+            bench_renderer.time_gpu(&gpu);
+        }
+
         let refresh_interval = Self::monitor_refresh_interval(&window);
         let look = Self::look_for(window.theme().unwrap_or(Theme::Light));
         let mut lab_window = Self {
@@ -57,11 +72,14 @@ impl LabWindow {
             bench_renderer,
             bench_camera,
             frame_clock: FrameClock::default(),
+            quality_governor,
+            frame_stats,
             refresh_interval,
             look,
             modifiers: ModifiersState::empty(),
             cursor: None,
             needs_present: true,
+            presented_last_frame: false,
         };
 
         lab_window.draw()?;
@@ -71,6 +89,8 @@ impl LabWindow {
     }
 
     pub fn resize(&mut self, size: PhysicalSize<u32>) {
+        self.presented_last_frame = false;
+
         if size.width == 0 || size.height == 0 {
             self.frame_clock = FrameClock::default();
             return;
@@ -84,6 +104,7 @@ impl LabWindow {
 
     pub fn change_scale_factor(&mut self) {
         self.refresh_interval = Self::monitor_refresh_interval(&self.window);
+        self.fit_renderer_to_surface();
         self.fit_camera_to_surface();
         self.request_frame();
     }
@@ -167,13 +188,21 @@ impl LabWindow {
             return Ok(());
         }
 
-        let delta_seconds = self.frame_clock.tick(Instant::now(), self.refresh_interval);
+        let now = Instant::now();
+        let delta_seconds = self.frame_clock.tick(now, self.refresh_interval);
         let moved = self.bench_camera.update(delta_seconds);
+        let mut presented = false;
 
         if moved || self.needs_present {
             self.needs_present = false;
-            self.present(size)?;
+            presented = self.present(size)?;
         }
+
+        if presented {
+            self.govern(delta_seconds, now);
+        }
+
+        self.presented_last_frame = presented && moved;
 
         if moved {
             self.window.request_redraw();
@@ -184,10 +213,27 @@ impl LabWindow {
         Ok(())
     }
 
-    fn present(&mut self, size: PhysicalSize<u32>) -> Result<(), Box<dyn Error>> {
+    fn govern(&mut self, delta_seconds: f64, now: Instant) {
+        if self.presented_last_frame && self.quality_governor.sample(delta_seconds).is_some() {
+            self.fit_renderer_to_surface();
+            self.request_frame();
+        }
+
+        if let Some(frame_stats) = &mut self.frame_stats {
+            frame_stats.count(
+                now,
+                self.quality_governor.last_interval_seconds(),
+                self.bench_renderer.gpu_milliseconds(),
+                self.quality_governor.level().name,
+            );
+        }
+    }
+
+    fn present(&mut self, size: PhysicalSize<u32>) -> Result<bool, Box<dyn Error>> {
         let outcome = self.bench_renderer.draw(&self.gpu, &self.scene_surface, &self.look, &self.bench_camera, || {
             self.window.pre_present_notify();
         });
+        let presented = matches!(outcome, FrameOutcome::Presented);
 
         match outcome {
             FrameOutcome::Presented => {}
@@ -202,13 +248,19 @@ impl LabWindow {
             }
         }
 
-        Ok(())
+        Ok(presented)
     }
 
     fn fit_renderer_to_surface(&mut self) {
         let (width, height) = self.scene_surface.size();
+        let level = self.quality_governor.level();
+        let resolution_scale = Self::resolution_scale(&self.window, level.resolution_scale);
 
-        self.bench_renderer.resize(&self.gpu, width, height);
+        self.bench_renderer.fit(&self.gpu, width, height, resolution_scale, level.tier);
+    }
+
+    fn resolution_scale(window: &Window, level_scale: f64) -> f64 {
+        (Self::LARGEST_PIXEL_RATIO / window.scale_factor()).min(1.0) * level_scale
     }
 
     fn fit_camera_to_surface(&mut self) {

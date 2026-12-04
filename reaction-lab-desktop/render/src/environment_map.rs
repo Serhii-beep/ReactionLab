@@ -68,7 +68,7 @@ impl EnvironmentMap {
                 uniform_entry(0, wgpu::ShaderStages::VERTEX, true),
                 uniform_entry(1, wgpu::ShaderStages::VERTEX_FRAGMENT, false),
                 texture_entry(2, Self::FILTERABLE),
-                sampler_entry(3),
+                sampler_entry(3, wgpu::SamplerBindingType::Filtering),
             ],
         });
         let face_cameras = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -239,7 +239,7 @@ impl EnvironmentMap {
         });
         let source_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("pmrem source"),
-            entries: &[texture_entry(0, Self::FILTERABLE), sampler_entry(1)],
+            entries: &[texture_entry(0, Self::FILTERABLE), sampler_entry(1, wgpu::SamplerBindingType::Filtering)],
         });
         let blur_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("pmrem blur"),

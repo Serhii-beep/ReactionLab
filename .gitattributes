@@ -58,6 +58,7 @@ Dockerfile     text eol=lf
 *.exe  binary
 *.pdb  binary
 *.snk  binary
+*.bin  binary
 *.hdr  binary
 *.exr  binary
 *.ktx2 binary

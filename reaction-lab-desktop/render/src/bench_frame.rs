@@ -4,6 +4,7 @@ use wgpu::Color;
 use crate::Look;
 use crate::lighting_rig::LightingRig;
 use crate::scene_camera::SceneCamera;
+use crate::srgb::srgb_encode;
 
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
@@ -21,10 +22,13 @@ pub(crate) struct BenchFrame {
     fog_near_far: Vec4,
     environment_intensity: Vec4,
     stage_scale: Vec4,
+    exposure: Vec4,
 }
 
 impl BenchFrame {
-    pub(crate) fn new(camera: &SceneCamera, look: &Look, stage_scale: f64) -> Self {
+    pub(crate) fn new(camera: &SceneCamera, look: &Look, stage_scale: f64, display_referred: bool) -> Self {
+        let fog_color = if display_referred { encoded(look.fog.color) } else { radiance(look.fog.color, 1.0) };
+
         Self {
             view_projection: camera.view_projection(),
             camera_position: camera.position().extend(1.0),
@@ -35,7 +39,7 @@ impl BenchFrame {
             rim_radiance: radiance(look.rim.color, look.rim.intensity),
             fill_sky_radiance: radiance(look.fill.sky, look.fill.intensity),
             fill_ground_radiance: radiance(look.fill.ground, look.fill.intensity),
-            fog_color: radiance(look.fog.color, 1.0),
+            fog_color,
             fog_near_far: Vec4::new(
                 (look.fog.near * stage_scale) as f32,
                 (look.fog.far * stage_scale) as f32,
@@ -44,8 +48,13 @@ impl BenchFrame {
             ),
             environment_intensity: Vec4::new(look.environment_intensity as f32, 0.0, 0.0, 0.0),
             stage_scale: Vec4::new(stage_scale as f32, 0.0, 0.0, 0.0),
+            exposure: Vec4::new(look.exposure as f32, 0.0, 0.0, 0.0),
         }
     }
+}
+
+fn encoded(color: Color) -> Vec4 {
+    Vec4::new(srgb_encode(color.r) as f32, srgb_encode(color.g) as f32, srgb_encode(color.b) as f32, 1.0)
 }
 
 fn radiance(color: Color, intensity: f64) -> Vec4 {

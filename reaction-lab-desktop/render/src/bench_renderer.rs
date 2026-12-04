@@ -1,32 +1,60 @@
+use std::cell::Cell;
+
+use glam::Vec4;
+
+use crate::ambient_occlusion::{AmbientOcclusion, OcclusionView};
 use crate::bench_frame::BenchFrame;
+use crate::bloom::Bloom;
+use crate::canvas_pass::CanvasPass;
+use crate::depth_resolve::DepthResolve;
 use crate::dfg_texture::DfgTexture;
 use crate::environment_map::EnvironmentMap;
 use crate::frame_targets::FrameTargets;
+use crate::gpu_timer::GpuTimer;
 use crate::ground::Ground;
 use crate::layout_entries::{sampler_entry, texture_entry, uniform_entry};
+use crate::lookup_textures::LookupTextures;
 use crate::output_pass::OutputPass;
-use crate::{BenchCamera, FrameOutcome, GpuContext, Look, SceneSurface};
+use crate::smaa::Smaa;
+use crate::{BenchCamera, FrameOutcome, GpuContext, Look, QualityTier, SceneSurface};
 
 pub struct BenchRenderer {
     targets: FrameTargets,
+    surface_width: u32,
+    surface_height: u32,
     frame: wgpu::Buffer,
     frame_bind_group: wgpu::BindGroup,
     ground: Ground,
+    depth_resolve: DepthResolve,
+    occlusion: AmbientOcclusion,
+    bloom: Bloom,
+    smaa: Smaa,
     output_pass: OutputPass,
+    canvas_pass: CanvasPass,
+    timer: Option<GpuTimer>,
 }
 
 impl BenchRenderer {
-    pub fn new(gpu: &GpuContext, width: u32, height: u32, output_format: wgpu::TextureFormat) -> Self {
+    pub fn new(
+        gpu: &GpuContext,
+        width: u32,
+        height: u32,
+        resolution_scale: f64,
+        tier: QualityTier,
+        output_format: wgpu::TextureFormat,
+    ) -> Self {
         let device = &gpu.device;
-        let targets = FrameTargets::new(device, width, height);
         let linear_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("linear"),
             mag_filter: wgpu::FilterMode::Linear,
             min_filter: wgpu::FilterMode::Linear,
             ..Default::default()
         });
+        let nearest_sampler =
+            device.create_sampler(&wgpu::SamplerDescriptor { label: Some("nearest"), ..Default::default() });
         let dfg = DfgTexture::new(device, &gpu.queue);
         let environment = EnvironmentMap::room(device, &gpu.queue, &dfg.view, &linear_sampler);
+        let lookup = LookupTextures::new(device, &gpu.queue);
         let frame = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("bench frame"),
             size: size_of::<BenchFrame>() as u64,
@@ -38,7 +66,7 @@ impl BenchRenderer {
             entries: &[
                 uniform_entry(0, wgpu::ShaderStages::VERTEX_FRAGMENT, false),
                 texture_entry(1, wgpu::TextureSampleType::Float { filterable: true }),
-                sampler_entry(2),
+                sampler_entry(2, wgpu::SamplerBindingType::Filtering),
                 texture_entry(3, wgpu::TextureSampleType::Float { filterable: true }),
             ],
         });
@@ -52,30 +80,130 @@ impl BenchRenderer {
                 wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(&dfg.view) },
             ],
         });
-        let ground = Ground::new(device, &frame_layout);
-        let output_pass = OutputPass::new(device, output_format, &targets.scene_resolve);
+        let mut renderer = Self {
+            targets: FrameTargets::new(device, tier, 1, 1),
+            surface_width: 0,
+            surface_height: 0,
+            frame,
+            frame_bind_group,
+            ground: Ground::new(device, &frame_layout),
+            depth_resolve: DepthResolve::new(device),
+            occlusion: AmbientOcclusion::new(device, &lookup.blue_noise, &linear_sampler, &nearest_sampler),
+            bloom: Bloom::new(device, &linear_sampler),
+            smaa: Smaa::new(device, &lookup.smaa_area, &lookup.smaa_search, &linear_sampler, &nearest_sampler),
+            output_pass: OutputPass::new(device, FrameTargets::CANVAS_FORMAT),
+            canvas_pass: CanvasPass::new(device, output_format, &linear_sampler),
+            timer: None,
+        };
 
-        Self { targets, frame, frame_bind_group, ground, output_pass }
+        renderer.rebuild(gpu, width, height, resolution_scale, tier);
+
+        renderer
     }
 
-    pub fn resize(&mut self, gpu: &GpuContext, width: u32, height: u32) {
+    pub fn fit(&mut self, gpu: &GpuContext, width: u32, height: u32, resolution_scale: f64, tier: QualityTier) {
         if width == 0 || height == 0 {
             return;
         }
 
-        self.targets = FrameTargets::new(&gpu.device, width, height);
-        self.output_pass.bind_scene(&gpu.device, &self.targets.scene_resolve);
+        let (render_width, render_height) = Self::render_size(width, height, resolution_scale);
+        let unchanged =
+            self.targets.tier == tier && self.targets.width == render_width && self.targets.height == render_height;
+
+        self.surface_width = width;
+        self.surface_height = height;
+
+        if !unchanged {
+            self.rebuild(gpu, width, height, resolution_scale, tier);
+        }
+    }
+
+    pub fn time_gpu(&mut self, gpu: &GpuContext) {
+        if self.timer.is_none() {
+            self.timer = GpuTimer::new(&gpu.device, &gpu.queue);
+        }
+    }
+
+    pub fn gpu_milliseconds(&self) -> Option<f64> {
+        self.timer.as_ref().and_then(GpuTimer::last_milliseconds)
     }
 
     pub fn draw(
-        &self,
+        &mut self,
         gpu: &GpuContext,
         surface: &SceneSurface,
         look: &Look,
         camera: &BenchCamera,
         before_present: impl FnOnce(),
     ) -> FrameOutcome {
-        surface.present(gpu, |encoder, view| self.record(gpu, encoder, view, look, camera), before_present)
+        if let Some(timer) = &mut self.timer {
+            timer.collect(&gpu.device);
+        }
+
+        let readback = self.timer.as_ref().and_then(GpuTimer::free_readback);
+        let recorded = Cell::new(false);
+        let outcome = surface.present(
+            gpu,
+            |encoder, view| {
+                self.record(gpu, encoder, view, look, camera, readback);
+                recorded.set(true);
+            },
+            before_present,
+        );
+
+        if let (Some(timer), Some(readback), true) = (&mut self.timer, readback, recorded.get()) {
+            timer.map(readback);
+        }
+
+        outcome
+    }
+
+    fn render_size(width: u32, height: u32, resolution_scale: f64) -> (u32, u32) {
+        let scaled = |size: u32| ((f64::from(size) * resolution_scale).round() as u32).max(1);
+
+        (scaled(width), scaled(height))
+    }
+
+    fn rebuild(&mut self, gpu: &GpuContext, width: u32, height: u32, resolution_scale: f64, tier: QualityTier) {
+        let device = &gpu.device;
+        let (render_width, render_height) = Self::render_size(width, height, resolution_scale);
+
+        self.surface_width = width;
+        self.surface_height = height;
+        self.targets = FrameTargets::new(device, tier, render_width, render_height);
+
+        let targets = &self.targets;
+
+        if tier == QualityTier::Low {
+            self.depth_resolve.release();
+            self.occlusion.release();
+            self.output_pass.release();
+        } else {
+            self.depth_resolve.fit(device, &targets.scene_depth, tier == QualityTier::High);
+            self.occlusion.fit(
+                device,
+                targets.resolved_scene(),
+                &targets.depth,
+                render_width,
+                render_height,
+                tier == QualityTier::Medium,
+            );
+            self.output_pass.bind_scene(device, &targets.processed);
+        }
+
+        if tier == QualityTier::High {
+            self.bloom.fit(device, &targets.occluded, render_width, render_height);
+        } else {
+            self.bloom.release();
+        }
+
+        if tier == QualityTier::Medium {
+            self.smaa.fit(device, &targets.occluded, render_width, render_height);
+        } else {
+            self.smaa.release();
+        }
+
+        self.canvas_pass.bind_canvas(device, &targets.canvas);
     }
 
     fn record(
@@ -85,36 +213,67 @@ impl BenchRenderer {
         output: &wgpu::TextureView,
         look: &Look,
         camera: &BenchCamera,
+        readback: Option<usize>,
     ) {
-        let frame = BenchFrame::new(&camera.scene_camera(), look, camera.stage_scale());
+        let targets = &self.targets;
+        let tier = targets.tier;
+        let scene_camera = camera.scene_camera();
+        let frame = BenchFrame::new(&scene_camera, look, camera.stage_scale(), tier == QualityTier::Low);
+        let timer = self.timer.as_ref().filter(|_| readback.is_some());
 
         gpu.queue.write_buffer(&self.frame, 0, bytemuck::bytes_of(&frame));
         self.ground.set_color(&gpu.queue, look.ground);
-        self.output_pass.write_settings(&gpu.queue, look.exposure, look.background);
+        self.canvas_pass.write_settings(&gpu.queue, self.surface_width, self.surface_height, look.background);
+
+        if tier != QualityTier::Low {
+            let projection = scene_camera.webgl_projection();
+            let occlusion = look.occlusion;
+
+            self.output_pass.write_settings(&gpu.queue, targets.width, targets.height, look.exposure, look.vignette);
+            self.occlusion.write_settings(
+                &gpu.queue,
+                &OcclusionView {
+                    projection: projection.as_mat4(),
+                    projection_inverse: projection.inverse().as_mat4(),
+                    color: Vec4::new(occlusion.r as f32, occlusion.g as f32, occlusion.b as f32, 1.0),
+                    fog_near: (look.fog.near * camera.stage_scale()) as f32,
+                    fog_far: (look.fog.far * camera.stage_scale()) as f32,
+                },
+            );
+        }
 
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("bench"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &self.targets.scene_color,
-                    depth_slice: None,
-                    resolve_target: Some(&self.targets.scene_resolve),
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
-                        store: wgpu::StoreOp::Discard,
-                    },
-                })],
-                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                    view: &self.targets.scene_depth,
-                    depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(1.0), store: wgpu::StoreOp::Discard }),
-                    stencil_ops: None,
-                }),
+                color_attachments: &[Some(targets.color_attachment())],
+                depth_stencil_attachment: Some(targets.depth_attachment()),
+                timestamp_writes: timer.map(GpuTimer::first_pass),
                 ..Default::default()
             });
 
-            self.ground.draw(&mut pass, &self.frame_bind_group);
+            self.ground.draw(&mut pass, &self.frame_bind_group, tier);
         }
 
-        self.output_pass.draw(encoder, output);
+        match tier {
+            QualityTier::High => {
+                self.depth_resolve.draw(encoder, &targets.depth);
+                self.occlusion.draw(encoder, &targets.occluded);
+                self.bloom.draw(encoder, &targets.processed);
+                self.output_pass.draw(encoder, &targets.canvas);
+            }
+            QualityTier::Medium => {
+                self.depth_resolve.draw(encoder, &targets.depth);
+                self.occlusion.draw(encoder, &targets.occluded);
+                self.smaa.draw(encoder, &targets.processed);
+                self.output_pass.draw(encoder, &targets.canvas);
+            }
+            QualityTier::Low => {}
+        }
+
+        self.canvas_pass.draw(encoder, output, timer.map(GpuTimer::last_pass));
+
+        if let (Some(timer), Some(readback)) = (timer, readback) {
+            timer.resolve(encoder, readback);
+        }
     }
 }

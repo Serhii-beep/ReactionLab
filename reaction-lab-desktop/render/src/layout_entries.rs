@@ -28,11 +28,11 @@ pub(crate) fn texture_entry(binding: u32, sample_type: wgpu::TextureSampleType) 
     }
 }
 
-pub(crate) fn sampler_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
+pub(crate) fn sampler_entry(binding: u32, sampler_type: wgpu::SamplerBindingType) -> wgpu::BindGroupLayoutEntry {
     wgpu::BindGroupLayoutEntry {
         binding,
         visibility: wgpu::ShaderStages::FRAGMENT,
-        ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+        ty: wgpu::BindingType::Sampler(sampler_type),
         count: None,
     }
 }
