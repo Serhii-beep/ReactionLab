@@ -97,6 +97,11 @@ jobs:
         run: |
           npm run desktop-textures
           git diff --exit-code -- ../reaction-lab-desktop/render/assets
+      
+      - name: Desktop label glyphs
+        run: |
+          npm run desktop-glyphs
+          git diff --exit-code -- ../reaction-lab-desktop/render/assets ../reaction-lab-desktop/render/src/label_glyph_layouts.rs
 
       - name: Publish the chemistry engine
         run: npm run chemistry

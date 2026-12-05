@@ -5,6 +5,8 @@ use glam::Vec4;
 use crate::ambient_occlusion::{AmbientOcclusion, OcclusionView};
 use crate::bench_frame::BenchFrame;
 use crate::bloom::Bloom;
+use crate::bond_cylinders::BondCylinders;
+use crate::bond_piece::BondPiece;
 use crate::canvas_pass::CanvasPass;
 use crate::depth_resolve::DepthResolve;
 use crate::dfg_texture::DfgTexture;
@@ -12,11 +14,16 @@ use crate::environment_map::EnvironmentMap;
 use crate::frame_targets::FrameTargets;
 use crate::gpu_timer::GpuTimer;
 use crate::ground::Ground;
+use crate::label_glyphs::LabelGlyphs;
 use crate::layout_entries::{sampler_entry, texture_entry, uniform_entry};
 use crate::lookup_textures::LookupTextures;
+use crate::outline_hulls::OutlineHulls;
 use crate::output_pass::OutputPass;
+use crate::shadow_caster_state::ShadowCasterState;
+use crate::shadow_map::ShadowMap;
 use crate::smaa::Smaa;
-use crate::{BenchCamera, FrameOutcome, GpuContext, Look, QualityTier, SceneSurface};
+use crate::sphere_impostors::SphereImpostors;
+use crate::{BenchCamera, BenchScene, FrameOutcome, GpuContext, LevelOfDetail, Look, QualityTier, SceneSurface};
 
 pub struct BenchRenderer {
     targets: FrameTargets,
@@ -25,6 +32,12 @@ pub struct BenchRenderer {
     frame: wgpu::Buffer,
     frame_bind_group: wgpu::BindGroup,
     ground: Ground,
+    shadow_map: ShadowMap,
+    spheres: SphereImpostors,
+    cylinders: BondCylinders,
+    outline_hulls: OutlineHulls,
+    label_glyphs: LabelGlyphs,
+    uploaded_revision: Option<u64>,
     depth_resolve: DepthResolve,
     occlusion: AmbientOcclusion,
     bloom: Bloom,
@@ -55,6 +68,7 @@ impl BenchRenderer {
         let dfg = DfgTexture::new(device, &gpu.queue);
         let environment = EnvironmentMap::room(device, &gpu.queue, &dfg.view, &linear_sampler);
         let lookup = LookupTextures::new(device, &gpu.queue);
+        let shadow_map = ShadowMap::new(device);
         let frame = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("bench frame"),
             size: size_of::<BenchFrame>() as u64,
@@ -68,6 +82,8 @@ impl BenchRenderer {
                 texture_entry(1, wgpu::TextureSampleType::Float { filterable: true }),
                 sampler_entry(2, wgpu::SamplerBindingType::Filtering),
                 texture_entry(3, wgpu::TextureSampleType::Float { filterable: true }),
+                texture_entry(4, wgpu::TextureSampleType::Depth),
+                sampler_entry(5, wgpu::SamplerBindingType::Comparison),
             ],
         });
         let frame_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -78,6 +94,8 @@ impl BenchRenderer {
                 wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&environment.atlas) },
                 wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::Sampler(&linear_sampler) },
                 wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(&dfg.view) },
+                wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(&shadow_map.view) },
+                wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::Sampler(&shadow_map.sampler) },
             ],
         });
         let mut renderer = Self {
@@ -87,6 +105,12 @@ impl BenchRenderer {
             frame,
             frame_bind_group,
             ground: Ground::new(device, &frame_layout),
+            shadow_map,
+            spheres: SphereImpostors::new(device, &frame_layout),
+            cylinders: BondCylinders::new(device, &frame_layout),
+            outline_hulls: OutlineHulls::new(device, &frame_layout),
+            label_glyphs: LabelGlyphs::new(device, &gpu.queue, &frame_layout),
+            uploaded_revision: None,
             depth_resolve: DepthResolve::new(device),
             occlusion: AmbientOcclusion::new(device, &lookup.blue_noise, &linear_sampler, &nearest_sampler),
             bloom: Bloom::new(device, &linear_sampler),
@@ -134,18 +158,21 @@ impl BenchRenderer {
         surface: &SceneSurface,
         look: &Look,
         camera: &BenchCamera,
+        scene: &BenchScene,
         before_present: impl FnOnce(),
     ) -> FrameOutcome {
         if let Some(timer) = &mut self.timer {
             timer.collect(&gpu.device);
         }
 
+        self.prepare(gpu, look, camera, scene);
+
         let readback = self.timer.as_ref().and_then(GpuTimer::free_readback);
         let recorded = Cell::new(false);
         let outcome = surface.present(
             gpu,
             |encoder, view| {
-                self.record(gpu, encoder, view, look, camera, readback);
+                self.record(encoder, view, scene.detail(), readback);
                 recorded.set(true);
             },
             before_present,
@@ -156,6 +183,71 @@ impl BenchRenderer {
         }
 
         outcome
+    }
+
+    fn prepare(&mut self, gpu: &GpuContext, look: &Look, camera: &BenchCamera, scene: &BenchScene) {
+        let (device, queue) = (&gpu.device, &gpu.queue);
+        let tier = self.targets.tier;
+        let layout = scene.layout();
+        let scene_camera = camera.scene_camera();
+        let shadow_extent = ShadowMap::extent_for(&layout.bounds);
+        let frame = BenchFrame::new(
+            &scene_camera,
+            look,
+            camera.stage_scale(),
+            tier == QualityTier::Low,
+            shadow_extent,
+            (self.targets.width, self.targets.height),
+        );
+
+        if self.uploaded_revision != Some(scene.layout_revision()) {
+            let pieces: Vec<BondPiece> =
+                layout.bonds.iter().flat_map(|bond| BondPiece::drawn_of(bond, &layout.atoms)).collect();
+
+            self.spheres.write(device, queue, layout, &pieces);
+            self.cylinders.write(device, queue, layout, &pieces);
+            self.uploaded_revision = Some(scene.layout_revision());
+        }
+
+        self.shadow_map.update(
+            device,
+            queue,
+            ShadowCasterState {
+                layout_revision: scene.layout_revision(),
+                detail: scene.detail(),
+                extent: shadow_extent,
+            },
+            &self.spheres,
+            &self.cylinders,
+        );
+        self.outline_hulls.write(device, queue, &scene.outline(camera), look.accent);
+        self.label_glyphs.write(device, queue, &scene.label_placements(camera, &look.label_ink), &scene_camera);
+        queue.write_buffer(&self.frame, 0, bytemuck::bytes_of(&frame));
+        self.ground.set_color(queue, look.ground);
+        self.canvas_pass.write_settings(queue, self.surface_width, self.surface_height, look.background);
+
+        if tier != QualityTier::Low {
+            let projection = scene_camera.webgl_projection();
+            let occlusion = look.occlusion;
+
+            self.output_pass.write_settings(
+                queue,
+                self.targets.width,
+                self.targets.height,
+                look.exposure,
+                look.vignette,
+            );
+            self.occlusion.write_settings(
+                queue,
+                &OcclusionView {
+                    projection: projection.as_mat4(),
+                    projection_inverse: projection.inverse().as_mat4(),
+                    color: Vec4::new(occlusion.r as f32, occlusion.g as f32, occlusion.b as f32, 1.0),
+                    fog_near: (look.fog.near * camera.stage_scale()) as f32,
+                    fog_far: (look.fog.far * camera.stage_scale()) as f32,
+                },
+            );
+        }
     }
 
     fn render_size(width: u32, height: u32, resolution_scale: f64) -> (u32, u32) {
@@ -208,39 +300,14 @@ impl BenchRenderer {
 
     fn record(
         &self,
-        gpu: &GpuContext,
         encoder: &mut wgpu::CommandEncoder,
         output: &wgpu::TextureView,
-        look: &Look,
-        camera: &BenchCamera,
+        detail: LevelOfDetail,
         readback: Option<usize>,
     ) {
         let targets = &self.targets;
         let tier = targets.tier;
-        let scene_camera = camera.scene_camera();
-        let frame = BenchFrame::new(&scene_camera, look, camera.stage_scale(), tier == QualityTier::Low);
         let timer = self.timer.as_ref().filter(|_| readback.is_some());
-
-        gpu.queue.write_buffer(&self.frame, 0, bytemuck::bytes_of(&frame));
-        self.ground.set_color(&gpu.queue, look.ground);
-        self.canvas_pass.write_settings(&gpu.queue, self.surface_width, self.surface_height, look.background);
-
-        if tier != QualityTier::Low {
-            let projection = scene_camera.webgl_projection();
-            let occlusion = look.occlusion;
-
-            self.output_pass.write_settings(&gpu.queue, targets.width, targets.height, look.exposure, look.vignette);
-            self.occlusion.write_settings(
-                &gpu.queue,
-                &OcclusionView {
-                    projection: projection.as_mat4(),
-                    projection_inverse: projection.inverse().as_mat4(),
-                    color: Vec4::new(occlusion.r as f32, occlusion.g as f32, occlusion.b as f32, 1.0),
-                    fog_near: (look.fog.near * camera.stage_scale()) as f32,
-                    fog_far: (look.fog.far * camera.stage_scale()) as f32,
-                },
-            );
-        }
 
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -252,6 +319,10 @@ impl BenchRenderer {
             });
 
             self.ground.draw(&mut pass, &self.frame_bind_group, tier);
+            self.spheres.draw(&mut pass, &self.frame_bind_group, tier);
+            self.cylinders.draw(&mut pass, &self.frame_bind_group, tier, detail);
+            self.outline_hulls.draw(&mut pass, &self.frame_bind_group, tier);
+            self.label_glyphs.draw(&mut pass, &self.frame_bind_group, tier);
         }
 
         match tier {

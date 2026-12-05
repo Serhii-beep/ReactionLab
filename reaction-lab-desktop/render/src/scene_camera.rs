@@ -1,6 +1,6 @@
 use glam::dcamera::rh::proj::directx::perspective;
 use glam::dcamera::rh::view::look_at_mat4;
-use glam::{DMat4, DVec3, DVec4, Mat4, Vec3};
+use glam::{DMat4, DVec2, DVec3, DVec4, Mat4};
 
 pub(crate) struct SceneCamera {
     position: DVec3,
@@ -17,18 +17,38 @@ impl SceneCamera {
         Self { position, target, aspect, field_of_view_degrees }
     }
 
-    pub(crate) fn position(&self) -> Vec3 {
-        self.position.as_vec3()
+    pub(crate) fn position(&self) -> DVec3 {
+        self.position
     }
 
-    pub(crate) fn forward(&self) -> Vec3 {
-        (self.target - self.position).normalize().as_vec3()
+    pub(crate) fn forward(&self) -> DVec3 {
+        (self.target - self.position).normalize()
+    }
+
+    pub(crate) fn right(&self) -> DVec3 {
+        DVec3::Y.cross(-self.forward()).normalize()
+    }
+
+    pub(crate) fn up(&self) -> DVec3 {
+        (-self.forward()).cross(self.right())
+    }
+
+    pub(crate) fn view(&self) -> DMat4 {
+        look_at_mat4(self.position, self.target, DVec3::Y)
+    }
+
+    pub(crate) fn projection(&self) -> DMat4 {
+        perspective(self.field_of_view_degrees.to_radians(), self.aspect, Self::NEAR, Self::FAR)
     }
 
     pub(crate) fn view_projection(&self) -> Mat4 {
-        let projection = perspective(self.field_of_view_degrees.to_radians(), self.aspect, Self::NEAR, Self::FAR);
+        (self.projection() * self.view()).as_mat4()
+    }
 
-        (projection * look_at_mat4(self.position, self.target, DVec3::Y)).as_mat4()
+    pub(crate) fn ray_direction(&self, ndc: DVec2) -> DVec3 {
+        let far_point = (self.projection() * self.view()).inverse() * DVec4::new(ndc.x, ndc.y, 1.0, 1.0);
+
+        (far_point.truncate() / far_point.w - self.position).normalize()
     }
 
     pub(crate) fn webgl_projection(&self) -> DMat4 {

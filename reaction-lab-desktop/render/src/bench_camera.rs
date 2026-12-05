@@ -1,6 +1,7 @@
 use glam::{DVec2, DVec3};
 
 use crate::MouseButton;
+use crate::bench_bounds::BenchBounds;
 use crate::drag_gesture::DragGesture;
 use crate::held_mouse_buttons::HeldMouseButtons;
 use crate::orbit_controls::OrbitControls;
@@ -16,6 +17,7 @@ pub struct BenchCamera {
     viewport_width: f64,
     viewport_height: f64,
     stage_scale: f64,
+    bench_bounds: BenchBounds,
 }
 
 impl BenchCamera {
@@ -33,9 +35,10 @@ impl BenchCamera {
             viewport_width,
             viewport_height,
             stage_scale: 1.0,
+            bench_bounds: BenchBounds::EMPTY,
         };
 
-        camera.frame();
+        camera.frame(false);
 
         camera
     }
@@ -48,7 +51,7 @@ impl BenchCamera {
         self.viewport_width = viewport_width;
         self.viewport_height = viewport_height;
         self.controls.set_aspect(viewport_width / viewport_height);
-        self.frame();
+        self.frame(false);
     }
 
     pub fn is_dragging(&self) -> bool {
@@ -146,18 +149,54 @@ impl BenchCamera {
         self.stage_scale
     }
 
-    fn frame(&mut self) {
+    pub(crate) fn viewport_width(&self) -> f64 {
+        self.viewport_width
+    }
+
+    pub(crate) fn viewport_height(&self) -> f64 {
+        self.viewport_height
+    }
+
+    pub(crate) fn distance(&self) -> f64 {
+        self.controls.distance()
+    }
+
+    pub(crate) fn effective_field_of_view_degrees(&self) -> f64 {
+        self.controls.effective_field_of_view_degrees()
+    }
+
+    pub(crate) fn frame_bench(&mut self, bounds: BenchBounds, animated: bool) -> f64 {
+        self.bench_bounds = bounds;
+
+        self.frame(animated)
+    }
+
+    pub(crate) fn focus(&mut self, center: DVec3, radius: f64, margin: f64, animated: bool) {
         let aspect = self.viewport_width / self.viewport_height;
-        let framed_radius = Self::SMALLEST_FRAMED_RADIUS * Self::FRAMING_MARGIN;
+        let distance =
+            radius * margin * Self::distance_per_radius(self.controls.effective_field_of_view_degrees(), aspect);
+
+        self.controls.aim_at(center, animated);
+        self.controls.dolly_to(distance, animated);
+    }
+
+    fn frame(&mut self, animated: bool) -> f64 {
+        let aspect = self.viewport_width / self.viewport_height;
+        let center = self.bench_bounds.center();
+        let framed_radius =
+            self.bench_bounds.bounding_radius().max(Self::SMALLEST_FRAMED_RADIUS) * Self::FRAMING_MARGIN;
         let distance =
             framed_radius * Self::distance_per_radius(self.controls.effective_field_of_view_degrees(), aspect);
-        let reference_distance =
-            framed_radius * Self::distance_per_radius(OrbitControls::FIELD_OF_VIEW_DEGREES, aspect);
+        let reference_distance = Self::SMALLEST_FRAMED_RADIUS
+            * Self::FRAMING_MARGIN
+            * Self::distance_per_radius(OrbitControls::FIELD_OF_VIEW_DEGREES, aspect);
 
-        self.controls.fence_in(TargetFence::around(DVec3::ZERO));
-        self.controls.aim_at(DVec3::ZERO);
-        self.controls.dolly_to(distance);
+        self.controls.fence_in(TargetFence::around(&self.bench_bounds, center));
+        self.controls.aim_at(center, animated);
+        self.controls.dolly_to(distance, animated);
         self.stage_scale = distance / reference_distance;
+
+        distance
     }
 
     fn queue_move(&mut self, id: PointerId, position: DVec2) {

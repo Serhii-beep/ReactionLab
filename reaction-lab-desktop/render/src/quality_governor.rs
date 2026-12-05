@@ -1,4 +1,4 @@
-use crate::{QualityLevel, QualityTier};
+use crate::{LevelOfDetail, QualityLevel, QualityTier};
 
 pub struct QualityGovernor {
     level_index: usize,
@@ -28,14 +28,50 @@ impl Default for QualityGovernor {
 
 impl QualityGovernor {
     pub const LADDER: [QualityLevel; 7] = [
-        QualityLevel { name: "high", tier: QualityTier::High, resolution_scale: 1.0 },
-        QualityLevel { name: "high 80%", tier: QualityTier::High, resolution_scale: 0.8 },
-        QualityLevel { name: "medium", tier: QualityTier::Medium, resolution_scale: 1.0 },
-        QualityLevel { name: "medium 75%", tier: QualityTier::Medium, resolution_scale: 0.75 },
-        QualityLevel { name: "low", tier: QualityTier::Low, resolution_scale: 1.0 },
-        QualityLevel { name: "low 75%", tier: QualityTier::Low, resolution_scale: 0.75 },
-        QualityLevel { name: "low 50%", tier: QualityTier::Low, resolution_scale: 0.5 },
+        QualityLevel {
+            name: "high",
+            tier: QualityTier::High,
+            resolution_scale: 1.0,
+            detail_ceiling: LevelOfDetail::High,
+        },
+        QualityLevel {
+            name: "high 80%",
+            tier: QualityTier::High,
+            resolution_scale: 0.8,
+            detail_ceiling: LevelOfDetail::High,
+        },
+        QualityLevel {
+            name: "medium",
+            tier: QualityTier::Medium,
+            resolution_scale: 1.0,
+            detail_ceiling: LevelOfDetail::High,
+        },
+        QualityLevel {
+            name: "medium 75%",
+            tier: QualityTier::Medium,
+            resolution_scale: 0.75,
+            detail_ceiling: LevelOfDetail::Medium,
+        },
+        QualityLevel {
+            name: "low",
+            tier: QualityTier::Low,
+            resolution_scale: 1.0,
+            detail_ceiling: LevelOfDetail::Medium,
+        },
+        QualityLevel {
+            name: "low 75%",
+            tier: QualityTier::Low,
+            resolution_scale: 0.75,
+            detail_ceiling: LevelOfDetail::Medium,
+        },
+        QualityLevel {
+            name: "low 50%",
+            tier: QualityTier::Low,
+            resolution_scale: 0.5,
+            detail_ceiling: LevelOfDetail::Low,
+        },
     ];
+
     const TARGET_INTERVAL_SECONDS: f64 = 1.0 / 60.0;
     const MISSED_FACTOR: f64 = 1.5;
     const WINDOW_SECONDS: f64 = 1.0;

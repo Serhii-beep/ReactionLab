@@ -1,5 +1,7 @@
 use glam::DVec3;
 
+use crate::bench_bounds::BenchBounds;
+
 #[derive(Clone, Copy)]
 pub(crate) struct TargetFence {
     min: DVec3,
@@ -11,12 +13,13 @@ impl TargetFence {
     const MARGIN: f64 = 8.0;
     const FRICTION: f64 = 0.2;
 
-    pub(crate) fn around(center: DVec3) -> Self {
-        let mut min = center - Self::MARGIN;
+    pub(crate) fn around(bounds: &BenchBounds, fallback_center: DVec3) -> Self {
+        let (min, max) = if bounds.is_empty() { (fallback_center, fallback_center) } else { (bounds.min, bounds.max) };
+        let mut min = min - Self::MARGIN;
 
         min.y = min.y.max(0.0);
 
-        Self { min, max: center + Self::MARGIN }
+        Self { min, max: max + Self::MARGIN }
     }
 
     pub(crate) fn clamp(&self, point: DVec3) -> DVec3 {

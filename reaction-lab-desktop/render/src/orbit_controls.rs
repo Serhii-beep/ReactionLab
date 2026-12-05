@@ -92,6 +92,10 @@ impl OrbitControls {
         self.target
     }
 
+    pub(crate) fn distance(&self) -> f64 {
+        self.spherical.radius
+    }
+
     pub(crate) fn aspect(&self) -> f64 {
         self.aspect
     }
@@ -112,7 +116,7 @@ impl OrbitControls {
         self.needs_update = true;
     }
 
-    pub(crate) fn aim_at(&mut self, target: DVec3) {
+    pub(crate) fn aim_at(&mut self, target: DVec3, animated: bool) {
         let position = self.spherical_end.offset() + self.target_end;
 
         self.user_rotating = false;
@@ -122,17 +126,26 @@ impl OrbitControls {
         self.target_end = target;
         self.spherical_end = Spherical::from_offset(position - target);
         self.needs_update = true;
-        self.target = self.target_end;
-        self.spherical = self.spherical_end;
+
+        if animated {
+            self.normalize_rotations();
+        } else {
+            self.target = self.target_end;
+            self.spherical = self.spherical_end;
+        }
+
         self.spherical_end.phi = self.spherical_end.phi.clamp(Self::MIN_POLAR, Self::MAX_POLAR);
     }
 
-    pub(crate) fn dolly_to(&mut self, distance: f64) {
+    pub(crate) fn dolly_to(&mut self, distance: f64, animated: bool) {
         self.user_dollying = false;
         self.unfollowed_dolly_distance = 0.0;
         self.spherical_end.radius = distance.clamp(Self::MIN_DISTANCE, Self::MAX_DISTANCE);
         self.needs_update = true;
-        self.spherical.radius = self.spherical_end.radius;
+
+        if !animated {
+            self.spherical.radius = self.spherical_end.radius;
+        }
     }
 
     pub(crate) fn stop_rotating(&mut self) {
@@ -292,6 +305,16 @@ impl OrbitControls {
         self.needs_update = false;
 
         updated
+    }
+
+    fn normalize_rotations(&mut self) {
+        self.spherical_end.theta = ((self.spherical_end.theta % TAU) + TAU) % TAU;
+
+        if self.spherical_end.theta > PI {
+            self.spherical_end.theta -= TAU;
+        }
+
+        self.spherical.theta += TAU * ((self.spherical_end.theta - self.spherical.theta) / TAU + 0.5).floor();
     }
 
     fn follow_dolly_cursor(&mut self) {

@@ -4,12 +4,18 @@ use wgpu::Color;
 use crate::Look;
 use crate::lighting_rig::LightingRig;
 use crate::scene_camera::SceneCamera;
+use crate::shadow_map::ShadowMap;
 use crate::srgb::srgb_encode;
 
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 pub(crate) struct BenchFrame {
     view_projection: Mat4,
+    projection: Mat4,
+    inverse_projection: Mat4,
+    view: Mat4,
+    inverse_view: Mat4,
+    shadow_matrix: Mat4,
     camera_position: Vec4,
     camera_forward: Vec4,
     key_direction: Vec4,
@@ -23,16 +29,32 @@ pub(crate) struct BenchFrame {
     environment_intensity: Vec4,
     stage_scale: Vec4,
     exposure: Vec4,
+    shadow: Vec4,
+    render_size: Vec4,
 }
 
 impl BenchFrame {
-    pub(crate) fn new(camera: &SceneCamera, look: &Look, stage_scale: f64, display_referred: bool) -> Self {
+    pub(crate) fn new(
+        camera: &SceneCamera,
+        look: &Look,
+        stage_scale: f64,
+        display_referred: bool,
+        shadow_extent: f64,
+        render_size: (u32, u32),
+    ) -> Self {
         let fog_color = if display_referred { encoded(look.fog.color) } else { radiance(look.fog.color, 1.0) };
+        let view = camera.view();
+        let projection = camera.projection();
 
         Self {
             view_projection: camera.view_projection(),
-            camera_position: camera.position().extend(1.0),
-            camera_forward: camera.forward().extend(0.0),
+            projection: projection.as_mat4(),
+            inverse_projection: projection.inverse().as_mat4(),
+            view: view.as_mat4(),
+            inverse_view: view.inverse().as_mat4(),
+            shadow_matrix: ShadowMap::lookup_matrix(shadow_extent),
+            camera_position: camera.position().as_vec3().extend(1.0),
+            camera_forward: camera.forward().as_vec3().extend(0.0),
             key_direction: LightingRig::key_direction().extend(0.0),
             key_radiance: radiance(look.key.color, look.key.intensity),
             rim_direction: LightingRig::rim_direction().extend(0.0),
@@ -49,6 +71,13 @@ impl BenchFrame {
             environment_intensity: Vec4::new(look.environment_intensity as f32, 0.0, 0.0, 0.0),
             stage_scale: Vec4::new(stage_scale as f32, 0.0, 0.0, 0.0),
             exposure: Vec4::new(look.exposure as f32, 0.0, 0.0, 0.0),
+            shadow: Vec4::new(
+                ShadowMap::BIAS,
+                ShadowMap::NORMAL_BIAS,
+                ShadowMap::RADIUS_TEXELS,
+                look.shadow_intensity as f32,
+            ),
+            render_size: Vec4::new(render_size.0 as f32, render_size.1 as f32, 0.0, 0.0),
         }
     }
 }

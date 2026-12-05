@@ -4,7 +4,8 @@ use std::time::{Duration, Instant};
 
 use reaction_lab_render::glam::DVec2;
 use reaction_lab_render::{
-    BenchCamera, BenchRenderer, FrameOutcome, GpuContext, Look, MouseButton, QualityGovernor, SceneSurface, wgpu,
+    BenchCamera, BenchRenderer, BenchScene, DoubleClickTracker, FrameOutcome, GpuContext, Look, MouseButton,
+    QualityGovernor, SceneSurface, wgpu,
 };
 use winit::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
 use winit::event::{ElementState, MouseScrollDelta, Touch, TouchPhase};
@@ -21,6 +22,9 @@ pub struct LabWindow {
     scene_surface: SceneSurface,
     bench_renderer: BenchRenderer,
     bench_camera: BenchCamera,
+    bench_scene: BenchScene,
+    double_clicks: DoubleClickTracker,
+    opened_at: Instant,
     frame_clock: FrameClock,
     quality_governor: QualityGovernor,
     frame_stats: Option<FrameStats>,
@@ -71,6 +75,9 @@ impl LabWindow {
             scene_surface,
             bench_renderer,
             bench_camera,
+            bench_scene: BenchScene::default(),
+            double_clicks: DoubleClickTracker::default(),
+            opened_at: Instant::now(),
             frame_clock: FrameClock::default(),
             quality_governor,
             frame_stats,
@@ -132,6 +139,10 @@ impl LabWindow {
             ElementState::Released => self.bench_camera.release(button, cursor),
         }
 
+        if button == MouseButton::Left {
+            self.count_click(state, cursor);
+        }
+
         self.window.request_redraw();
     }
 
@@ -140,6 +151,7 @@ impl LabWindow {
 
         self.cursor = Some(cursor);
         self.bench_camera.move_cursor(cursor);
+        self.double_clicks.move_pointer(cursor);
 
         if self.bench_camera.is_dragging() {
             self.window.request_redraw();
@@ -174,6 +186,7 @@ impl LabWindow {
 
     pub fn cancel_gestures(&mut self) {
         self.bench_camera.cancel();
+        self.double_clicks = DoubleClickTracker::default();
     }
 
     pub fn request_frame(&mut self) {
@@ -191,9 +204,10 @@ impl LabWindow {
         let now = Instant::now();
         let delta_seconds = self.frame_clock.tick(now, self.refresh_interval);
         let moved = self.bench_camera.update(delta_seconds);
+        let changing = self.bench_scene.update(delta_seconds, moved, &self.bench_camera);
         let mut presented = false;
 
-        if moved || self.needs_present {
+        if moved || changing || self.needs_present {
             self.needs_present = false;
             presented = self.present(size)?;
         }
@@ -202,9 +216,9 @@ impl LabWindow {
             self.govern(delta_seconds, now);
         }
 
-        self.presented_last_frame = presented && moved;
+        self.presented_last_frame = presented && (moved || changing);
 
-        if moved {
+        if moved || changing {
             self.window.request_redraw();
         } else {
             self.frame_clock.rest();
@@ -214,7 +228,10 @@ impl LabWindow {
     }
 
     fn govern(&mut self, delta_seconds: f64, now: Instant) {
-        if self.presented_last_frame && self.quality_governor.sample(delta_seconds).is_some() {
+        if self.presented_last_frame
+            && let Some(level) = self.quality_governor.sample(delta_seconds)
+        {
+            self.bench_scene.set_detail_ceiling(level.detail_ceiling, &self.bench_camera);
             self.fit_renderer_to_surface();
             self.request_frame();
         }
@@ -230,9 +247,16 @@ impl LabWindow {
     }
 
     fn present(&mut self, size: PhysicalSize<u32>) -> Result<bool, Box<dyn Error>> {
-        let outcome = self.bench_renderer.draw(&self.gpu, &self.scene_surface, &self.look, &self.bench_camera, || {
-            self.window.pre_present_notify();
-        });
+        let outcome = self.bench_renderer.draw(
+            &self.gpu,
+            &self.scene_surface,
+            &self.look,
+            &self.bench_camera,
+            &self.bench_scene,
+            || {
+                self.window.pre_present_notify();
+            },
+        );
         let presented = matches!(outcome, FrameOutcome::Presented);
 
         match outcome {
@@ -249,6 +273,23 @@ impl LabWindow {
         }
 
         Ok(presented)
+    }
+
+    fn count_click(&mut self, state: ElementState, cursor: DVec2) {
+        match state {
+            ElementState::Pressed => self.double_clicks.press(cursor, self.opened_at.elapsed().as_secs_f64()),
+            ElementState::Released if self.double_clicks.release() => self.fit_or_focus(cursor),
+            ElementState::Released => {}
+        }
+    }
+
+    fn fit_or_focus(&mut self, cursor: DVec2) {
+        match self.bench_scene.pick(&self.bench_camera, cursor).map(|unit| unit.id.clone()) {
+            Some(unit_id) => {
+                self.bench_scene.focus_unit(&unit_id, &mut self.bench_camera, true);
+            }
+            None => self.bench_scene.frame(&mut self.bench_camera, true),
+        }
     }
 
     fn fit_renderer_to_surface(&mut self) {
