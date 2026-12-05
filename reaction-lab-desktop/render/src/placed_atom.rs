@@ -3,6 +3,7 @@ use wgpu::Color;
 
 use crate::{IonMembership, Phase};
 
+#[derive(Clone, Debug)]
 pub(crate) struct PlacedAtom {
     pub(crate) symbol: String,
     pub(crate) phase: Phase,
@@ -11,4 +12,5 @@ pub(crate) struct PlacedAtom {
     pub(crate) position: DVec3,
     pub(crate) ion: Option<IonMembership>,
     pub(crate) unit_index: usize,
+    pub(crate) temperature_kelvin: f64,
 }

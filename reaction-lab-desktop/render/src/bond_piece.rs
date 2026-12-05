@@ -16,6 +16,7 @@ pub(crate) struct BondPiece {
 
 impl BondPiece {
     const PERPENDICULAR_EPSILON: f64 = 1e-6;
+    const MIN_STRENGTH: f64 = 0.02;
 
     pub(crate) fn drawn_of(bond: &PlacedBond, atoms: &[PlacedAtom]) -> Vec<Self> {
         Self::pieces_of(bond, atoms, Self::halves)
@@ -30,10 +31,14 @@ impl BondPiece {
         atoms: &[PlacedAtom],
         solid_line_pieces: fn(&PlacedBond, &[PlacedAtom], &BondLine, DVec3) -> Vec<Self>,
     ) -> Vec<Self> {
+        if bond.strength < Self::MIN_STRENGTH {
+            return Vec::new();
+        }
+
         let perpendicular = Self::perpendicular(atoms[bond.from].position, atoms[bond.to].position, bond.side_point);
         let mut pieces = Vec::new();
 
-        for line in BondLine::all_of(bond.kind) {
+        for line in BondLine::lines_of(bond.kind, bond.partial) {
             let shift = perpendicular * line.offset;
 
             match line.stroke.pattern() {
@@ -50,7 +55,7 @@ impl BondPiece {
             atom: bond.from,
             start: atoms[bond.from].position + shift,
             end: atoms[bond.to].position + shift,
-            radius: line.radius,
+            radius: line.radius * bond.strength,
             stroke: line.stroke,
         }]
     }
@@ -61,8 +66,20 @@ impl BondPiece {
         let middle = (from + to) * 0.5 + shift;
 
         vec![
-            Self { atom: bond.from, start: from + shift, end: middle, radius: line.radius, stroke: line.stroke },
-            Self { atom: bond.to, start: to + shift, end: middle, radius: line.radius, stroke: line.stroke },
+            Self {
+                atom: bond.from,
+                start: from + shift,
+                end: middle,
+                radius: line.radius * bond.strength,
+                stroke: line.stroke,
+            },
+            Self {
+                atom: bond.to,
+                start: to + shift,
+                end: middle,
+                radius: line.radius * bond.strength,
+                stroke: line.stroke,
+            },
         ]
     }
 
@@ -98,14 +115,14 @@ impl BondPiece {
                     atom: if along < distance / 2.0 { bond.from } else { bond.to },
                     start: center - half,
                     end: center + half,
-                    radius: line.radius,
+                    radius: line.radius * bond.strength,
                     stroke: line.stroke,
                 }
             })
             .collect()
     }
 
-    fn perpendicular(from: DVec3, to: DVec3, side_point: DVec3) -> DVec3 {
+    pub(crate) fn perpendicular(from: DVec3, to: DVec3, side_point: DVec3) -> DVec3 {
         let axis = Self::normalized(to - from);
         let center = (from + to) * 0.5;
         let mut perpendicular = side_point - center;

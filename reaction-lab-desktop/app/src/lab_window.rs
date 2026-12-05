@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 
 use reaction_lab_render::glam::DVec2;
 use reaction_lab_render::{
-    BenchCamera, BenchRenderer, BenchScene, DoubleClickTracker, FrameOutcome, GpuContext, Look, MouseButton,
+    BenchCamera, BenchRenderer, BenchScene, DoubleClickTracker, FixedStep, FrameOutcome, GpuContext, Look, MouseButton,
     QualityGovernor, SceneSurface, wgpu,
 };
 use winit::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
@@ -26,6 +26,7 @@ pub struct LabWindow {
     double_clicks: DoubleClickTracker,
     opened_at: Instant,
     frame_clock: FrameClock,
+    fixed_step: FixedStep,
     quality_governor: QualityGovernor,
     frame_stats: Option<FrameStats>,
     refresh_interval: Option<Duration>,
@@ -79,6 +80,7 @@ impl LabWindow {
             double_clicks: DoubleClickTracker::default(),
             opened_at: Instant::now(),
             frame_clock: FrameClock::default(),
+            fixed_step: FixedStep::default(),
             quality_governor,
             frame_stats,
             refresh_interval,
@@ -89,6 +91,7 @@ impl LabWindow {
             presented_last_frame: false,
         };
 
+        lab_window.bench_scene.set_effects_quality(&level);
         lab_window.draw()?;
         lab_window.show_maximized();
 
@@ -203,11 +206,17 @@ impl LabWindow {
 
         let now = Instant::now();
         let delta_seconds = self.frame_clock.tick(now, self.refresh_interval);
-        let moved = self.bench_camera.update(delta_seconds);
-        let changing = self.bench_scene.update(delta_seconds, moved, &self.bench_camera);
+
+        for _ in 0..self.fixed_step.advance(delta_seconds) {
+            self.bench_scene.step(FixedStep::SECONDS);
+        }
+
+        let update =
+            self.bench_scene.update(delta_seconds, self.fixed_step.remainder_seconds(), &mut self.bench_camera);
+        let glow_arrived = self.bench_renderer.run_effects(&self.gpu, &mut self.bench_scene);
         let mut presented = false;
 
-        if moved || changing || self.needs_present {
+        if update.present || glow_arrived || self.needs_present {
             self.needs_present = false;
             presented = self.present(size)?;
         }
@@ -216,9 +225,9 @@ impl LabWindow {
             self.govern(delta_seconds, now);
         }
 
-        self.presented_last_frame = presented && (moved || changing);
+        self.presented_last_frame = presented && (update.present || update.animating);
 
-        if moved || changing {
+        if update.present || update.animating || glow_arrived || self.bench_renderer.awaiting_effects() {
             self.window.request_redraw();
         } else {
             self.frame_clock.rest();
@@ -232,6 +241,7 @@ impl LabWindow {
             && let Some(level) = self.quality_governor.sample(delta_seconds)
         {
             self.bench_scene.set_detail_ceiling(level.detail_ceiling, &self.bench_camera);
+            self.bench_scene.set_effects_quality(&level);
             self.fit_renderer_to_surface();
             self.request_frame();
         }

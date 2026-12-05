@@ -3,6 +3,7 @@ use crate::bond_piece::BondPiece;
 use crate::bond_stroke::BondStroke;
 use crate::cylinder_instance::CylinderInstance;
 use crate::cylinder_transform::cylinder_between;
+use crate::incandescence::Incandescence;
 use crate::instance_buffer::InstanceBuffer;
 use crate::mesh_buffers::MeshBuffers;
 use crate::mesh_geometry::MeshGeometry;
@@ -59,10 +60,16 @@ impl BondCylinders {
         layout: &BenchLayout,
         pieces: &[BondPiece],
     ) {
+        let incandescence = Incandescence::get();
         let instance_of = |piece: &BondPiece| {
             let atom = &layout.atoms[piece.atom];
 
-            CylinderInstance::new(cylinder_between(piece.start, piece.end, piece.radius), atom.color, atom.phase)
+            CylinderInstance::new(
+                cylinder_between(piece.start, piece.end, piece.radius),
+                atom.color,
+                atom.phase,
+                incandescence.color_of(atom.temperature_kelvin, 1.0),
+            )
         };
         let lines = pieces.iter().filter(|piece| piece.stroke == BondStroke::Solid).map(instance_of);
         let dashes = pieces.iter().filter(|piece| piece.stroke == BondStroke::Dashed).map(instance_of);

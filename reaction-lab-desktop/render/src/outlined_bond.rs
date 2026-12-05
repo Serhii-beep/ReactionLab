@@ -9,8 +9,7 @@ pub(crate) struct OutlinedBond {
 impl OutlinedBond {
     pub(crate) fn all_of(layout: &BenchLayout) -> Vec<Self> {
         layout
-            .bonds
-            .iter()
+            .shown_bonds()
             .filter(|bond| layout.atoms[bond.from].unit_index == layout.atoms[bond.to].unit_index)
             .map(|bond| Self {
                 unit_index: layout.atoms[bond.from].unit_index,

@@ -10,6 +10,7 @@ pub(crate) struct CylinderInstance {
     columns: [[f32; 3]; 4],
     color_roughness: [f32; 4],
     clearcoat_emissive: [f32; 2],
+    glow: [f32; 3],
 }
 
 impl CylinderInstance {
@@ -23,10 +24,11 @@ impl CylinderInstance {
             5 => Float32x3,
             6 => Float32x4,
             7 => Float32x2,
+            8 => Float32x3,
         ],
     };
 
-    pub(crate) fn new(transform: DMat4, color: Color, phase: Phase) -> Self {
+    pub(crate) fn new(transform: DMat4, color: Color, phase: Phase, glow: [f64; 3]) -> Self {
         let finish = AtomFinish::of(phase);
 
         Self {
@@ -38,6 +40,7 @@ impl CylinderInstance {
             ],
             color_roughness: [color.r as f32, color.g as f32, color.b as f32, finish.roughness as f32],
             clearcoat_emissive: [finish.clearcoat as f32, finish.emissive as f32],
+            glow: glow.map(|channel| channel as f32),
         }
     }
 }

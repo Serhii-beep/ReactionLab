@@ -32,6 +32,7 @@ pub(crate) struct OrbitControls {
     dolly_cursor: DVec2,
     fence: TargetFence,
     aspect: f64,
+    took_over: bool,
 }
 
 impl OrbitControls {
@@ -48,6 +49,7 @@ impl OrbitControls {
     const TRUCK_SPEED: f64 = 2.0;
     const DOLLY_BASE: f64 = 0.95;
     const SETTLED: f64 = 0.00001;
+    const REST_THRESHOLD: f64 = 0.01;
 
     pub(crate) fn new(camera_position: DVec3, aspect: f64) -> Self {
         let spherical = Spherical::from_offset(camera_position);
@@ -77,6 +79,7 @@ impl OrbitControls {
             dolly_cursor: DVec2::ZERO,
             fence: TargetFence::OPEN,
             aspect,
+            took_over: false,
         };
 
         controls.update(0.0);
@@ -90,6 +93,26 @@ impl OrbitControls {
 
     pub(crate) fn target(&self) -> DVec3 {
         self.target
+    }
+
+    pub(crate) fn current_pose(&self) -> (DVec3, DVec3) {
+        (self.spherical.offset() + self.target, self.target)
+    }
+
+    pub(crate) fn take_took_over(&mut self) -> bool {
+        std::mem::take(&mut self.took_over)
+    }
+
+    pub(crate) fn look_from(&mut self, position: DVec3, target: DVec3) {
+        self.user_rotating = false;
+        self.user_dollying = false;
+        self.user_trucking = false;
+        self.unfollowed_dolly_distance = 0.0;
+        self.target_end = target;
+        self.spherical_end = Spherical::from_offset(position - target);
+        self.needs_update = true;
+        self.target = self.target_end;
+        self.spherical = self.spherical_end;
     }
 
     pub(crate) fn distance(&self) -> f64 {
@@ -134,6 +157,14 @@ impl OrbitControls {
             self.spherical = self.spherical_end;
         }
 
+        let resting = Self::rests(self.target.x, self.target_end.x)
+            && Self::rests(self.target.y, self.target_end.y)
+            && Self::rests(self.target.z, self.target_end.z)
+            && Self::rests(self.spherical.theta, self.spherical_end.theta)
+            && Self::rests(self.spherical.phi, self.spherical_end.phi)
+            && Self::rests(self.spherical.radius, self.spherical_end.radius);
+
+        self.took_over |= animated && !resting;
         self.spherical_end.phi = self.spherical_end.phi.clamp(Self::MIN_POLAR, Self::MAX_POLAR);
     }
 
@@ -146,6 +177,8 @@ impl OrbitControls {
         if !animated {
             self.spherical.radius = self.spherical_end.radius;
         }
+
+        self.took_over |= animated && !Self::rests(self.spherical.radius, self.spherical_end.radius);
     }
 
     pub(crate) fn stop_rotating(&mut self) {
@@ -174,6 +207,7 @@ impl OrbitControls {
         self.spherical_end.make_safe();
         self.needs_update = true;
         self.user_rotating = true;
+        self.took_over = true;
     }
 
     pub(crate) fn dolly_by_steps(&mut self, steps: f64, cursor: DVec2) {
@@ -186,6 +220,7 @@ impl OrbitControls {
         self.unfollowed_dolly_distance += clamped_distance - last_distance;
         self.dolly_cursor = cursor;
         self.user_dollying = true;
+        self.took_over = true;
     }
 
     pub(crate) fn zoom_by_steps(&mut self, steps: f64, cursor: DVec2) {
@@ -195,6 +230,7 @@ impl OrbitControls {
         self.needs_update = true;
         self.dolly_cursor = cursor;
         self.user_zooming = true;
+        self.took_over = true;
     }
 
     pub(crate) fn truck_by_drag(&mut self, drag: DVec2, element_height: f64) {
@@ -207,6 +243,7 @@ impl OrbitControls {
         self.target_end = self.fence.enclose(self.target_end, destination - self.target_end);
         self.needs_update = true;
         self.user_trucking = true;
+        self.took_over = true;
     }
 
     pub(crate) fn update(&mut self, delta_seconds: f64) -> bool {
@@ -354,6 +391,10 @@ impl OrbitControls {
 
     fn smooth_time(user_controlled: bool) -> f64 {
         if user_controlled { Self::DRAGGING_SMOOTH_TIME } else { Self::SMOOTH_TIME }
+    }
+
+    fn rests(value: f64, end: f64) -> bool {
+        (value - end).abs() < Self::REST_THRESHOLD
     }
 
     fn settled(difference: f64) -> bool {

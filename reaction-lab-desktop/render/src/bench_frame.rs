@@ -3,6 +3,8 @@ use wgpu::Color;
 
 use crate::Look;
 use crate::lighting_rig::LightingRig;
+use crate::reaction_light::ReactionLight;
+use crate::reaction_lights::ReactionLights;
 use crate::scene_camera::SceneCamera;
 use crate::shadow_map::ShadowMap;
 use crate::srgb::srgb_encode;
@@ -31,6 +33,9 @@ pub(crate) struct BenchFrame {
     exposure: Vec4,
     shadow: Vec4,
     render_size: Vec4,
+    reaction_light_count: Vec4,
+    reaction_light_spheres: [Vec4; ReactionLights::MAX_LIGHTS],
+    reaction_light_radiances: [Vec4; ReactionLights::MAX_LIGHTS],
 }
 
 impl BenchFrame {
@@ -78,6 +83,22 @@ impl BenchFrame {
                 look.shadow_intensity as f32,
             ),
             render_size: Vec4::new(render_size.0 as f32, render_size.1 as f32, 0.0, 0.0),
+            reaction_light_count: Vec4::ZERO,
+            reaction_light_spheres: [Vec4::ZERO; ReactionLights::MAX_LIGHTS],
+            reaction_light_radiances: [Vec4::ZERO; ReactionLights::MAX_LIGHTS],
+        }
+    }
+
+    pub(crate) fn expose(&mut self, exposure: f64) {
+        self.exposure.x = exposure as f32;
+    }
+
+    pub(crate) fn light_reactions(&mut self, lights: &[ReactionLight]) {
+        self.reaction_light_count.x = lights.len() as f32;
+
+        for (index, light) in lights.iter().enumerate() {
+            self.reaction_light_spheres[index] = light.sphere_vector();
+            self.reaction_light_radiances[index] = light.radiance_vector();
         }
     }
 }

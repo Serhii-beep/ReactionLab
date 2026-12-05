@@ -1,5 +1,9 @@
 use wgpu::Color;
 
+use crate::Look;
+use crate::incandescence::Incandescence;
+use crate::placed_atom::PlacedAtom;
+
 pub(crate) struct LabelInk {
     pub(crate) dark: Color,
     pub(crate) light: Color,
@@ -10,8 +14,11 @@ impl LabelInk {
     const INK_LUMINANCE: f64 = 0.35;
     const GROUND_LUMINANCE: f64 = 0.5;
 
-    pub(crate) fn for_atom(&self, atom_color: Color) -> Color {
-        if Self::luminance(atom_color) > Self::INK_LUMINANCE { self.dark } else { self.light }
+    pub(crate) fn for_atom(&self, atom: &PlacedAtom) -> Color {
+        let lit_luminance = Self::luminance(atom.color)
+            + Incandescence::get().luminance_of(atom.temperature_kelvin, 1.0) / Look::LIT_WHITE_LUMINANCE;
+
+        if lit_luminance > Self::INK_LUMINANCE { self.dark } else { self.light }
     }
 
     pub(crate) fn ground_halo(&self) -> Color {

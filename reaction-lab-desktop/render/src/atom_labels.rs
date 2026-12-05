@@ -13,7 +13,6 @@ use crate::screen_projection::projected_radius;
 
 pub(crate) struct AtomLabels {
     symbol_layouts: Vec<Option<&'static LabelGlyphLayout>>,
-    bonds_by_atom: Vec<Vec<BondFromAtom>>,
     ions: Vec<ChargedIon>,
     charge_layouts: Vec<Option<&'static LabelGlyphLayout>>,
 }
@@ -24,6 +23,7 @@ impl AtomLabels {
     const SURFACE_OFFSET: f64 = 1.02;
     const FOOTPRINT: f64 = 0.6;
     const STICK_RADIUS: f64 = 0.1;
+    const STICK_STRENGTH: f64 = 0.5;
     const RAMP: f64 = 0.1;
     const CHARGE_SIZE_SHARE: f64 = 0.68;
     const CHARGE_RIM_SHARE: f64 = 0.78;
@@ -31,27 +31,10 @@ impl AtomLabels {
     const MINUS: char = '\u{2212}';
 
     pub(crate) fn of(layout: &BenchLayout) -> Self {
-        let mut bonds_by_atom: Vec<Vec<BondFromAtom>> = layout.atoms.iter().map(|_| Vec::new()).collect();
-
-        for bond in &layout.bonds {
-            let direction = layout.atoms[bond.to].position - layout.atoms[bond.from].position;
-            let length = direction.length();
-
-            if length == 0.0 {
-                continue;
-            }
-
-            let direction = direction * (1.0 / length);
-
-            bonds_by_atom[bond.from].push(BondFromAtom { direction, half: length / 2.0 });
-            bonds_by_atom[bond.to].push(BondFromAtom { direction: -direction, half: length / 2.0 });
-        }
-
         let ions = ChargedIon::all_of(&layout.atoms, 0);
 
         Self {
             symbol_layouts: layout.atoms.iter().map(|atom| LabelGlyphLayout::of(&atom.symbol)).collect(),
-            bonds_by_atom,
             charge_layouts: ions.iter().map(|ion| LabelGlyphLayout::of(&Self::charge_text(ion.charge))).collect(),
             ions,
         }
@@ -67,10 +50,11 @@ impl AtomLabels {
         let eye = camera.position();
         let camera_up = camera.up();
         let camera_right = camera.right();
+        let sticks_by_atom = Self::sticks_by_atom(layout);
         let mut placements = Vec::new();
 
         for ((atom, symbol_layout), bonds_from_atom) in
-            layout.atoms.iter().zip(&self.symbol_layouts).zip(&self.bonds_by_atom)
+            layout.atoms.iter().zip(&self.symbol_layouts).zip(&sticks_by_atom)
         {
             let Some(symbol_layout) = symbol_layout else {
                 continue;
@@ -91,7 +75,7 @@ impl AtomLabels {
                 camera,
                 atom.radius,
                 Self::SIZE_FACTOR,
-                ink.for_atom(atom.color),
+                ink.for_atom(atom),
                 None,
             ));
         }
@@ -132,6 +116,26 @@ impl AtomLabels {
         }
 
         placements
+    }
+
+    fn sticks_by_atom(layout: &BenchLayout) -> Vec<Vec<BondFromAtom>> {
+        let mut sticks_by_atom: Vec<Vec<BondFromAtom>> = layout.atoms.iter().map(|_| Vec::new()).collect();
+
+        for bond in layout.shown_bonds() {
+            let direction = layout.atoms[bond.to].position - layout.atoms[bond.from].position;
+            let length = direction.length();
+
+            if length == 0.0 || bond.strength < Self::STICK_STRENGTH {
+                continue;
+            }
+
+            let direction = direction * (1.0 / length);
+
+            sticks_by_atom[bond.from].push(BondFromAtom { direction, half: length / 2.0 });
+            sticks_by_atom[bond.to].push(BondFromAtom { direction: -direction, half: length / 2.0 });
+        }
+
+        sticks_by_atom
     }
 
     fn readable(radius: f64, distance: f64, viewport_height: f64) -> bool {

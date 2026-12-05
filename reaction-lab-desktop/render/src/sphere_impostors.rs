@@ -2,6 +2,7 @@ use crate::QualityTier;
 use crate::bench_layout::BenchLayout;
 use crate::bond_piece::BondPiece;
 use crate::bond_stroke::BondStroke;
+use crate::incandescence::Incandescence;
 use crate::instance_buffer::InstanceBuffer;
 use crate::scene_pipeline::ScenePipeline;
 use crate::shader_preludes::LIT_SHADER_PRELUDE;
@@ -51,12 +52,26 @@ impl SphereImpostors {
         layout: &BenchLayout,
         pieces: &[BondPiece],
     ) {
-        let atoms =
-            layout.atoms.iter().map(|atom| SphereInstance::new(atom.position, atom.radius, atom.color, atom.phase));
+        let incandescence = Incandescence::get();
+        let atoms = layout.atoms.iter().map(|atom| {
+            SphereInstance::new(
+                atom.position,
+                atom.radius,
+                atom.color,
+                atom.phase,
+                incandescence.color_of(atom.temperature_kelvin, 1.0),
+            )
+        });
         let dots = pieces.iter().filter(|piece| piece.stroke == BondStroke::Dotted).map(|piece| {
             let atom = &layout.atoms[piece.atom];
 
-            SphereInstance::new(piece.start, piece.radius, atom.color, atom.phase)
+            SphereInstance::new(
+                piece.start,
+                piece.radius,
+                atom.color,
+                atom.phase,
+                incandescence.color_of(atom.temperature_kelvin, 1.0),
+            )
         });
         let instances: Vec<SphereInstance> = atoms.chain(dots).collect();
 

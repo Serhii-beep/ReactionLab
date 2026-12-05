@@ -2,6 +2,7 @@ struct AtomInstance {
     @location(0) center_radius: vec4<f32>,
     @location(1) color_roughness: vec4<f32>,
     @location(2) clearcoat_emissive: vec2<f32>,
+    @location(3) glow: vec3<f32>,
 }
 
 struct AtomFragment {
@@ -9,6 +10,7 @@ struct AtomFragment {
     @location(0) @interpolate(flat) view_center_radius: vec4<f32>,
     @location(1) @interpolate(flat) color_roughness: vec4<f32>,
     @location(2) @interpolate(flat) clearcoat_emissive: vec2<f32>,
+    @location(3) @interpolate(flat) glow: vec3<f32>,
 }
 
 struct AtomOutput {
@@ -27,6 +29,7 @@ fn vertex_main(@builtin(vertex_index) corner_index: u32, instance: AtomInstance)
         vec4(view_center, radius),
         instance.color_roughness,
         instance.clearcoat_emissive,
+        instance.glow,
     );
 }
 
@@ -53,7 +56,7 @@ fn fragment_main(fragment: AtomFragment) -> AtomOutput {
         color,
         fragment.color_roughness.w,
         fragment.clearcoat_emissive.x,
-        color * fragment.clearcoat_emissive.y,
+        color * fragment.clearcoat_emissive.y + fragment.glow,
     );
     let radiance = shaded_surface(position, normal, geometry_roughness, finish, webgl_pixel(fragment.clip_position));
     let clip = frame.projection * vec4(view_position, 1.0);

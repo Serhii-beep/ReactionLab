@@ -35,6 +35,36 @@ fn clearcoat_specular(
     return dot_nl * light_color * (fresnel * (v_ggx_smith_correlated(alpha, dot_nl, dot_nv) * d_ggx(alpha, dot_nh)));
 }
 
+fn sphere_illuminance(cos_theta: f32, sin_sigma_squared: f32) -> f32 {
+    if cos_theta * cos_theta > sin_sigma_squared {
+        return PI * sin_sigma_squared * saturate(cos_theta);
+    }
+
+    let sin_theta = max(sqrt(1.0 - cos_theta * cos_theta), 1e-4);
+    let cot_sigma = sqrt(1.0 / sin_sigma_squared - 1.0);
+    let horizon_cosine = clamp(-cot_sigma * cos_theta / sin_theta, -1.0, 1.0);
+    let horizon_sine = sin_theta * sqrt(1.0 - horizon_cosine * horizon_cosine);
+
+    return max(
+        (cos_theta * acos(horizon_cosine) - cot_sigma * horizon_sine) * sin_sigma_squared + atan2(horizon_sine, cot_sigma),
+        0.0,
+    );
+}
+
+fn add_reaction_lights(position: vec3<f32>, normal: vec3<f32>, material: PhysicalMaterial, reflected: ptr<function, ReflectedLight>) {
+    for (var index = 0u; index < u32(frame.reaction_light_count.x); index++) {
+        let sphere = frame.reaction_light_spheres[index];
+        let to_light = sphere.xyz - position;
+        let distance_squared = max(dot(to_light, to_light), 1e-6);
+        let sin_sigma_squared = min(sphere.w * sphere.w / distance_squared, 1.0);
+        let cos_theta = dot(normal, to_light * inverseSqrt(distance_squared));
+
+        (*reflected).direct_diffuse += frame.reaction_light_radiances[index].rgb
+            * sphere_illuminance(cos_theta, sin_sigma_squared)
+            * (RECIPROCAL_PI * material.diffuse_color);
+    }
+}
+
 fn shaded_surface(
     position: vec3<f32>,
     normal: vec3<f32>,
@@ -93,6 +123,8 @@ fn shaded_surface(
         material,
         &reflected,
     );
+
+    add_reaction_lights(position, normal, material, &reflected);
 
     let total_diffuse = reflected.direct_diffuse + reflected.indirect_diffuse;
     let total_specular = reflected.direct_specular + reflected.indirect_specular;

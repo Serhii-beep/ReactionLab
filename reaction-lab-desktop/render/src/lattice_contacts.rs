@@ -9,7 +9,18 @@ use crate::placed_bond::PlacedBond;
 const CONTACT_TOLERANCE: f64 = 1.2;
 
 pub(crate) fn lattice_contacts_of(atoms: &[PlacedAtom], first_atom: usize, bonds: &[PlacedBond]) -> Vec<PlacedBond> {
-    let ions = ChargedIon::all_of(atoms, first_atom);
+    let members: Vec<usize> = (first_atom..atoms.len()).collect();
+    let bonds: Vec<&PlacedBond> = bonds.iter().collect();
+
+    lattice_contacts_among(atoms, &members, &bonds)
+}
+
+pub(crate) fn lattice_contacts_among(
+    atoms: &[PlacedAtom],
+    members: &[usize],
+    bonds: &[&PlacedBond],
+) -> Vec<PlacedBond> {
+    let ions = ChargedIon::all_among(atoms, members);
     let pairs = opposite_pairs_of(atoms, &ions);
     let nearest = pairs.iter().fold(f64::INFINITY, |shortest, pair| shortest.min(pair.separation));
     let partners_by_atom = partners_by_atom_of(bonds);
@@ -38,7 +49,7 @@ fn opposite_pairs_of(atoms: &[PlacedAtom], ions: &[ChargedIon]) -> Vec<IonPair> 
     pairs
 }
 
-fn partners_by_atom_of(bonds: &[PlacedBond]) -> HashMap<usize, HashSet<usize>> {
+fn partners_by_atom_of(bonds: &[&PlacedBond]) -> HashMap<usize, HashSet<usize>> {
     let mut partners: HashMap<usize, HashSet<usize>> = HashMap::new();
 
     for bond in bonds {
@@ -70,5 +81,12 @@ fn contact_bond_of(atoms: &[PlacedAtom], cation: &ChargedIon, anion: &ChargedIon
         }
     }
 
-    PlacedBond { from, to, kind: BondKind::Ionic, side_point: (atoms[from].position + atoms[to].position) * 0.5 }
+    PlacedBond {
+        from,
+        to,
+        kind: BondKind::Ionic,
+        side_point: (atoms[from].position + atoms[to].position) * 0.5,
+        strength: 1.0,
+        partial: false,
+    }
 }

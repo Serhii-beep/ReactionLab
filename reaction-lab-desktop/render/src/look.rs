@@ -24,6 +24,7 @@ pub struct Look {
 }
 
 impl Look {
+    pub(crate) const LIT_WHITE_LUMINANCE: f64 = 1.8;
     const OCCLUSION_DARKENING: f64 = 0.3;
     const LIGHT_INK: Color = Color { r: 1.0, g: 1.0, b: 1.0, a: 1.0 };
 

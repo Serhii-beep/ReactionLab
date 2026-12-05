@@ -18,6 +18,10 @@ impl BenchBounds {
         self.max = self.max.max(point);
     }
 
+    pub(crate) fn union(&self, other: &Self) -> Self {
+        Self { min: self.min.min(other.min), max: self.max.max(other.max) }
+    }
+
     pub(crate) fn center(&self) -> DVec3 {
         if self.is_empty() { DVec3::ZERO } else { (self.min + self.max) * 0.5 }
     }

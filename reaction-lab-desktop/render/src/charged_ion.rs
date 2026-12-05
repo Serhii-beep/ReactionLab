@@ -9,10 +9,17 @@ pub(crate) struct ChargedIon {
 
 impl ChargedIon {
     pub(crate) fn all_of(atoms: &[PlacedAtom], first_atom: usize) -> Vec<Self> {
+        let members: Vec<usize> = (first_atom..atoms.len()).collect();
+
+        Self::all_among(atoms, &members)
+    }
+
+    pub(crate) fn all_among(atoms: &[PlacedAtom], members: &[usize]) -> Vec<Self> {
         let mut ions: Vec<Self> = Vec::new();
         let mut ion_by_membership: HashMap<(usize, usize), usize> = HashMap::new();
 
-        for (index, atom) in atoms.iter().enumerate().skip(first_atom) {
+        for &index in members {
+            let atom = &atoms[index];
             let Some(ion) = atom.ion else {
                 continue;
             };

@@ -1,30 +1,60 @@
 use std::collections::HashMap;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use glam::{DVec2, DVec3};
 
 use crate::atom_labels::AtomLabels;
+use crate::bench_bounds::BenchBounds;
 use crate::bench_layout::BenchLayout;
+use crate::dynamics_recording::DynamicsRecording;
+use crate::effect_work::EffectWork;
+use crate::glow_source::GlowSource;
 use crate::highlight_fade::HighlightFade;
+use crate::incandescence::Incandescence;
 use crate::label_ink::LabelInk;
 use crate::label_placement::LabelPlacement;
+use crate::lens_focus::LensFocus;
+use crate::lens_shift::LensShift;
+use crate::matter::ROOM_TEMPERATURE_KELVIN;
 use crate::orbit_controls::OrbitControls;
 use crate::outlined_bond::OutlinedBond;
+use crate::reaction_effects::ReactionEffects;
+use crate::reaction_light::ReactionLight;
+use crate::reaction_lights::ReactionLights;
+use crate::reaction_motion::ReactionMotion;
+use crate::run_camera::RunCamera;
 use crate::screen_projection::{projected_radius, world_per_pixel};
 use crate::selection_outline::SelectionOutline;
-use crate::{BenchCamera, LayoutUnit, LevelOfDetail, PlacedUnit, UnitAnchor};
+use crate::shown_bench::ShownBench;
+use crate::{
+    BenchCamera, DirectorStatus, LayoutUnit, LevelOfDetail, Look, PlacedUnit, QualityLevel, ReactionDirector,
+    ReactionScript, SceneUpdate, UnitAnchor,
+};
 
 static LAYOUT_REVISIONS: AtomicU64 = AtomicU64::new(1);
 
 pub struct BenchScene {
     layout: BenchLayout,
+    motion: Option<ReactionMotion>,
+    director: ReactionDirector,
+    recording_cache: Option<(Arc<ReactionScript>, Arc<DynamicsRecording>)>,
+    run_camera: RunCamera,
+    lens_shift: LensShift,
+    lens_focus: Option<LensFocus>,
     labels: AtomLabels,
+    labels_shown: ShownBench,
     outlined_bonds: Vec<OutlinedBond>,
     highlight: HighlightFade,
+    reaction_lights: ReactionLights,
+    effects: ReactionEffects,
+    effects_busy: bool,
+    glow_exposure_scale: f64,
     detail: LevelOfDetail,
     detail_ceiling: LevelOfDetail,
     camera_was_moving: bool,
     layout_revision: u64,
+    needs_render: bool,
 }
 
 impl Default for BenchScene {
@@ -33,13 +63,25 @@ impl Default for BenchScene {
 
         Self {
             labels: AtomLabels::of(&layout),
+            labels_shown: ShownBench::Bench,
             outlined_bonds: Vec::new(),
             layout,
+            motion: None,
+            director: ReactionDirector::default(),
+            recording_cache: None,
+            run_camera: RunCamera::default(),
+            lens_shift: LensShift::default(),
+            lens_focus: None,
             highlight: HighlightFade::new(),
+            reaction_lights: ReactionLights::default(),
+            effects: ReactionEffects::default(),
+            effects_busy: false,
+            glow_exposure_scale: 1.0,
             detail: LevelOfDetail::High,
             detail_ceiling: LevelOfDetail::High,
             camera_was_moving: false,
             layout_revision: LAYOUT_REVISIONS.fetch_add(1, Ordering::Relaxed),
+            needs_render: true,
         }
     }
 }
@@ -50,18 +92,76 @@ impl BenchScene {
     const ANCHOR_MARGIN: f64 = 1.5;
 
     pub fn set_units(&mut self, units: &[LayoutUnit], camera: &mut BenchCamera, animated: bool) {
-        self.layout = BenchLayout::of(units);
-        self.labels = AtomLabels::of(&self.layout);
-        self.outlined_bonds = OutlinedBond::all_of(&self.layout);
-        self.layout_revision = LAYOUT_REVISIONS.fetch_add(1, Ordering::Relaxed);
-
-        let distance = camera.frame_bench(self.layout.bounds, animated);
-
-        self.detail = self.detail_for(distance, camera);
+        self.motion = None;
+        self.layout = BenchLayout::of(units, ROOM_TEMPERATURE_KELVIN);
+        self.fit_bench(camera, animated);
+        self.show();
     }
 
-    pub fn frame(&self, camera: &mut BenchCamera, animated: bool) {
-        camera.frame_bench(self.layout.bounds, animated);
+    pub fn begin_run(&mut self, script: Arc<ReactionScript>, camera: &mut BenchCamera, animated: bool) {
+        let cached = self
+            .recording_cache
+            .as_ref()
+            .filter(|(cached_script, _)| Arc::ptr_eq(cached_script, &script))
+            .map(|(_, recording)| recording.clone());
+        let mut motion = ReactionMotion::new(script.clone(), cached);
+
+        motion.frame_at(0.0);
+        self.recording_cache = Some((script.clone(), motion.recording.clone()));
+        self.effects.begin(&motion.trace, motion.gas_run.clone());
+        self.director.start(script.clone());
+        self.run_camera.end();
+        self.lens_focus = None;
+
+        if animated {
+            let distance_per_framed_radius = camera.distance_per_framed_radius(self.lens_shift.shown_height_share());
+
+            self.run_camera.begin(&script, &motion.camera_cues, camera, distance_per_framed_radius);
+        }
+
+        self.motion = Some(motion);
+        self.fit_bench(camera, animated);
+        self.show();
+    }
+
+    pub fn end_run(&mut self) {
+        self.effects.end();
+        self.effects_busy = false;
+        self.director.stop();
+        self.run_camera.end();
+        self.lens_focus = None;
+
+        if let Some(motion) = self.motion.take() {
+            self.layout = motion.shown().clone();
+            self.labels_shown = ShownBench::Bench;
+            self.show();
+        }
+    }
+
+    pub fn set_effects_quality(&mut self, level: &QualityLevel) {
+        self.effects.set_quality(level);
+    }
+
+    pub fn director(&self) -> &ReactionDirector {
+        &self.director
+    }
+
+    pub fn director_mut(&mut self) -> &mut ReactionDirector {
+        &mut self.director
+    }
+
+    pub fn step(&mut self, step_seconds: f64) {
+        self.director.advance(step_seconds);
+    }
+
+    pub fn frame(&mut self, camera: &mut BenchCamera, animated: bool) {
+        self.frame_bench(camera, animated);
+    }
+
+    pub fn cover_bench(&mut self, covered_pixels: f64, animated: bool, camera: &mut BenchCamera) {
+        if self.lens_shift.cover(covered_pixels, animated) {
+            self.apply_lens(camera);
+        }
     }
 
     pub fn focus_unit(&self, unit_id: &str, camera: &mut BenchCamera, animated: bool) -> bool {
@@ -95,6 +195,7 @@ impl BenchScene {
             return None;
         }
 
+        let shown = self.layout();
         let scene_camera = camera.scene_camera();
         let origin = scene_camera.position();
         let direction =
@@ -102,7 +203,7 @@ impl BenchScene {
         let mut nearest = None;
         let mut best = f64::INFINITY;
 
-        for atom in &self.layout.atoms {
+        for atom in &shown.atoms {
             if let Some(distance) = Self::hit_distance_squared(origin, direction, atom.position, atom.radius)
                 && distance < best
             {
@@ -111,7 +212,7 @@ impl BenchScene {
             }
         }
 
-        nearest.map(|unit| &self.layout.units[unit])
+        nearest.map(|unit| &shown.units[unit])
     }
 
     pub fn anchor_for(&self, unit_id: &str, camera: &BenchCamera) -> Option<UnitAnchor> {
@@ -136,19 +237,48 @@ impl BenchScene {
         })
     }
 
-    pub fn update(&mut self, delta_seconds: f64, camera_moved: bool, camera: &BenchCamera) -> bool {
+    pub fn update(&mut self, delta_seconds: f64, step_remainder_seconds: f64, camera: &mut BenchCamera) -> SceneUpdate {
+        let resized = self.lens_shift.set_viewport_size(camera.viewport_width(), camera.viewport_height());
+        let shifting = self.lens_shift.update(delta_seconds);
+
+        if resized || shifting {
+            self.apply_lens(camera);
+        }
+
+        self.advance_run(step_remainder_seconds, camera);
+
+        let mut camera_moved = camera.update(delta_seconds);
+
+        if camera.take_took_over() && self.run_camera.directing() {
+            if camera.pressed_in_place() {
+                self.follow_run(self.run_camera.followed_seconds(), camera);
+                camera_moved = camera.update(0.0) || camera_moved;
+            } else {
+                self.run_camera.end();
+                self.lens_focus = None;
+            }
+        }
         let fading = self.highlight.update(delta_seconds);
         let settled = self.camera_was_moving && !camera_moved;
 
         self.camera_was_moving = camera_moved;
 
         let detail_changed = settled && self.refresh_detail(camera);
+        let present = camera_moved || fading || shifting || detail_changed || std::mem::take(&mut self.needs_render);
 
-        fading || detail_changed
+        SceneUpdate {
+            camera_moved,
+            present,
+            animating: camera_moved || fading || shifting || self.running() || self.effects_busy,
+        }
     }
 
     pub(crate) fn layout(&self) -> &BenchLayout {
-        &self.layout
+        self.motion.as_ref().map_or(&self.layout, ReactionMotion::shown)
+    }
+
+    pub(crate) fn bounds(&self) -> BenchBounds {
+        self.motion.as_ref().map_or(self.layout.bounds, |motion| motion.bounds)
     }
 
     pub(crate) fn layout_revision(&self) -> u64 {
@@ -159,24 +289,138 @@ impl BenchScene {
         self.detail
     }
 
+    pub(crate) fn exposure(&self, look: &Look) -> f64 {
+        look.exposure * self.glow_exposure_scale
+    }
+
+    pub(crate) fn lens_focus(&self) -> Option<LensFocus> {
+        self.lens_focus
+    }
+
+    pub(crate) fn reaction_lights(&self) -> &[ReactionLight] {
+        self.reaction_lights.lights()
+    }
+
+    pub(crate) fn take_effect_work(&mut self) -> Vec<EffectWork> {
+        self.effects.take_work()
+    }
+
+    pub(crate) fn glow_from_gas(&mut self, sources: &[GlowSource]) {
+        self.reaction_lights.glow_from_gas(sources);
+    }
+
     pub(crate) fn outline(&self, camera: &BenchCamera) -> SelectionOutline {
         let thickness = Self::OUTLINE_PIXELS
             * world_per_pixel(camera.distance(), OrbitControls::FIELD_OF_VIEW_DEGREES, camera.viewport_height());
 
-        SelectionOutline::of(&self.layout, &self.outlined_bonds, self.highlight.level_by_unit_id(), thickness)
+        SelectionOutline::of(self.layout(), &self.outlined_bonds, self.highlight.level_by_unit_id(), thickness)
     }
 
     pub(crate) fn label_placements(&self, camera: &BenchCamera, ink: &LabelInk) -> Vec<LabelPlacement> {
-        self.labels.placements(&self.layout, &camera.scene_camera(), camera.viewport_height(), ink)
+        self.labels.placements(self.layout(), &camera.scene_camera(), camera.viewport_height(), ink)
+    }
+
+    fn running(&self) -> bool {
+        self.motion.is_some() && self.director.status() == DirectorStatus::Playing
+    }
+
+    fn advance_run(&mut self, step_remainder_seconds: f64, camera: &mut BenchCamera) {
+        let Some(motion) = &mut self.motion else {
+            self.effects_busy = false;
+
+            return;
+        };
+
+        if let Some(seconds) = self.director.take_shown_seconds(step_remainder_seconds) {
+            motion.frame_at(seconds);
+            self.show();
+            self.follow_run(seconds, camera);
+        }
+
+        let elapsed_seconds = self.director.shown_seconds() + self.director.seconds_since_finish();
+
+        if self.effects.set_elapsed(elapsed_seconds) {
+            self.needs_render = true;
+        }
+
+        self.effects_busy = self.effects.steps_due(elapsed_seconds)
+            || (self.director.status() == DirectorStatus::Finished && self.effects.shown());
+    }
+
+    fn follow_run(&mut self, seconds: f64, camera: &mut BenchCamera) {
+        let distance_per_framed_radius = camera.distance_per_framed_radius(self.lens_shift.shown_height_share());
+
+        if let Some(focus) = self.run_camera.follow(seconds, camera, distance_per_framed_radius) {
+            self.lens_focus = Some(focus);
+        }
+    }
+
+    fn apply_lens(&mut self, camera: &mut BenchCamera) {
+        camera.set_lens(self.lens_shift.shift_pixels(), self.lens_shift.target_height_share());
+
+        if self.run_camera.directing() {
+            self.follow_run(self.run_camera.followed_seconds(), camera);
+        }
+
+        self.needs_render = true;
+    }
+
+    fn frame_bench(&mut self, camera: &mut BenchCamera, animated: bool) -> f64 {
+        if self.run_camera.directing() && !animated {
+            let distance = camera.fence_bench(self.bounds());
+
+            self.follow_run(self.director.shown_seconds(), camera);
+
+            return distance;
+        }
+
+        camera.frame_bench(self.bounds(), animated)
+    }
+
+    fn show(&mut self) {
+        let shown_bench = self.motion.as_ref().map_or(ShownBench::Bench, ReactionMotion::shown_bench);
+        let shown = self.motion.as_ref().map_or(&self.layout, ReactionMotion::shown);
+        let incandescence = Incandescence::get();
+        let brightest = shown
+            .atoms
+            .iter()
+            .fold(0.0, |most: f64, atom| most.max(incandescence.luminance_of(atom.temperature_kelvin, 1.0)));
+
+        self.glow_exposure_scale =
+            if brightest > Look::LIT_WHITE_LUMINANCE { Look::LIT_WHITE_LUMINANCE / brightest } else { 1.0 };
+        self.reaction_lights.shine(&shown.atoms);
+        self.outlined_bonds = OutlinedBond::all_of(shown);
+
+        if shown_bench != self.labels_shown || shown_bench == ShownBench::Bench {
+            self.labels = AtomLabels::of(shown);
+            self.labels_shown = shown_bench;
+        }
+
+        self.layout_revision = LAYOUT_REVISIONS.fetch_add(1, Ordering::Relaxed);
+        self.needs_render = true;
+    }
+
+    fn fit_bench(&mut self, camera: &mut BenchCamera, animated: bool) {
+        let distance = self.frame_bench(camera, animated && !self.run_camera.directing());
+
+        self.detail = self.detail_for(self.detail_distance(distance, camera), camera);
+    }
+
+    fn detail_distance(&self, camera_distance: f64, camera: &BenchCamera) -> f64 {
+        if self.run_camera.directing() {
+            self.run_camera.nearest_distance(camera.distance_per_framed_radius(self.lens_shift.shown_height_share()))
+        } else {
+            camera_distance
+        }
     }
 
     fn placed_unit(&self, unit_id: &str) -> Option<&PlacedUnit> {
-        self.layout.units.iter().find(|unit| unit.id == unit_id)
+        self.layout().unit_named(unit_id)
     }
 
     fn detail_for(&self, distance: f64, camera: &BenchCamera) -> LevelOfDetail {
         let projected_pixels = projected_radius(
-            self.layout.smallest_radius(),
+            self.layout().smallest_radius(),
             distance,
             camera.effective_field_of_view_degrees(),
             camera.viewport_height(),
@@ -186,7 +430,7 @@ impl BenchScene {
     }
 
     fn refresh_detail(&mut self, camera: &BenchCamera) -> bool {
-        let chosen = self.detail_for(camera.distance(), camera);
+        let chosen = self.detail_for(self.detail_distance(camera.distance(), camera), camera);
         let changed = chosen != self.detail;
 
         self.detail = chosen;

@@ -7,14 +7,20 @@ pub(crate) struct SceneCamera {
     target: DVec3,
     aspect: f64,
     field_of_view_degrees: f64,
+    lens_shift_pixels: f64,
+    viewport_height: f64,
 }
 
 impl SceneCamera {
-    const NEAR: f64 = 0.1;
-    const FAR: f64 = 200.0;
+    pub(crate) const NEAR: f64 = 0.1;
+    pub(crate) const FAR: f64 = 200.0;
 
     pub(crate) fn new(position: DVec3, target: DVec3, aspect: f64, field_of_view_degrees: f64) -> Self {
-        Self { position, target, aspect, field_of_view_degrees }
+        Self { position, target, aspect, field_of_view_degrees, lens_shift_pixels: 0.0, viewport_height: 1.0 }
+    }
+
+    pub(crate) fn with_lens_shift(self, lens_shift_pixels: f64, viewport_height: f64) -> Self {
+        Self { lens_shift_pixels, viewport_height, ..self }
     }
 
     pub(crate) fn position(&self) -> DVec3 {
@@ -38,7 +44,19 @@ impl SceneCamera {
     }
 
     pub(crate) fn projection(&self) -> DMat4 {
-        perspective(self.field_of_view_degrees.to_radians(), self.aspect, Self::NEAR, Self::FAR)
+        if self.lens_shift_pixels == 0.0 {
+            return perspective(self.field_of_view_degrees.to_radians(), self.aspect, Self::NEAR, Self::FAR);
+        }
+
+        let (left, right, top, bottom) = self.frustum();
+        let depth = Self::FAR / (Self::NEAR - Self::FAR);
+
+        DMat4::from_cols(
+            DVec4::new(2.0 * Self::NEAR / (right - left), 0.0, 0.0, 0.0),
+            DVec4::new(0.0, 2.0 * Self::NEAR / (top - bottom), 0.0, 0.0),
+            DVec4::new((right + left) / (right - left), (top + bottom) / (top - bottom), depth, -1.0),
+            DVec4::new(0.0, 0.0, depth * Self::NEAR, 0.0),
+        )
     }
 
     pub(crate) fn view_projection(&self) -> Mat4 {
@@ -52,12 +70,7 @@ impl SceneCamera {
     }
 
     pub(crate) fn webgl_projection(&self) -> DMat4 {
-        let top = Self::NEAR * (std::f64::consts::PI / 180.0 * 0.5 * self.field_of_view_degrees).tan();
-        let height = 2.0 * top;
-        let width = self.aspect * height;
-        let left = -0.5 * width;
-        let right = left + width;
-        let bottom = top - height;
+        let (left, right, top, bottom) = self.frustum();
 
         DMat4::from_cols(
             DVec4::new(2.0 * Self::NEAR / (right - left), 0.0, 0.0, 0.0),
@@ -70,5 +83,18 @@ impl SceneCamera {
             ),
             DVec4::new(0.0, 0.0, -2.0 * Self::FAR * Self::NEAR / (Self::FAR - Self::NEAR), 0.0),
         )
+    }
+
+    fn frustum(&self) -> (f64, f64, f64, f64) {
+        let mut top = Self::NEAR * (std::f64::consts::PI / 180.0 * 0.5 * self.field_of_view_degrees).tan();
+        let height = 2.0 * top;
+        let width = self.aspect * height;
+        let left = -0.5 * width;
+
+        if self.lens_shift_pixels != 0.0 {
+            top -= self.lens_shift_pixels * height / self.viewport_height;
+        }
+
+        (left, left + width, top, top - height)
     }
 }

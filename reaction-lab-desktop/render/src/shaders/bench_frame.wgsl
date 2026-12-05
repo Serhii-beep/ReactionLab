@@ -20,6 +20,9 @@ struct BenchFrame {
     exposure: vec4<f32>,
     shadow: vec4<f32>,
     render_size: vec4<f32>,
+    reaction_light_count: vec4<f32>,
+    reaction_light_spheres: array<vec4<f32>, 8>,
+    reaction_light_radiances: array<vec4<f32>, 8>,
 }
 
 @group(0) @binding(0) var<uniform> frame: BenchFrame;

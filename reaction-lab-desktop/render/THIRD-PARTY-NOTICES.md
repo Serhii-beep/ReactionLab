@@ -28,9 +28,9 @@ SOFTWARE.
 ---
 
 The `physical_lighting.wgsl`, `surface_shading.wgsl`, `shadow_sampling.wgsl`, `cube_uv.wgsl`, `pmrem.wgsl`, `room.wgsl`
-and `tone_mapping.wgsl` shaders, `src/environment_map.rs`, `src/mesh_geometry.rs` and `src/cylinder_transform.rs` are
-ported from [three.js](https://github.com/mrdoob/three.js) r185, and `npm run desktop-dfg` generates `src/dfg_table.rs`
-from it. three.js carries this license:
+and `tone_mapping.wgsl` shaders, `src/environment_map.rs`, `src/mesh_geometry.rs`, `src/cylinder_transform.rs` and
+`src/three_math.rs` are ported from [three.js](https://github.com/mrdoob/three.js) r185, and `npm run desktop-dfg`
+generates `src/dfg_table.rs` from it. three.js carries this license:
 
 The MIT License
 
@@ -56,9 +56,10 @@ THE SOFTWARE.
 
 ---
 
-`src/bloom.rs`, `src/smaa.rs` and the `bloom.wgsl`, `smaa_*.wgsl` and `output.wgsl` shaders are ported from
-[postprocessing](https://github.com/pmndrs/postprocessing) 6.39.4, and `npm run desktop-textures` copies its SMAA images
-into `assets/smaa_area.bin` and `assets/smaa_search.bin`. postprocessing carries this license:
+`src/bloom.rs`, `src/smaa.rs`, `src/depth_of_field.rs` and the `bloom.wgsl`, `smaa_*.wgsl`, `depth_of_field.wgsl` and
+`output.wgsl` shaders are ported from [postprocessing](https://github.com/pmndrs/postprocessing) 6.39.4, and
+`npm run desktop-textures` copies its SMAA images into `assets/smaa_area.bin` and `assets/smaa_search.bin`.
+postprocessing carries this license:
 
 Copyright © 2015 Raoul van Rüschen
 

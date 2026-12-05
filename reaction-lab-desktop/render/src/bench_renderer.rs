@@ -8,8 +8,10 @@ use crate::bloom::Bloom;
 use crate::bond_cylinders::BondCylinders;
 use crate::bond_piece::BondPiece;
 use crate::canvas_pass::CanvasPass;
+use crate::depth_of_field::DepthOfField;
 use crate::depth_resolve::DepthResolve;
 use crate::dfg_texture::DfgTexture;
+use crate::effect_passes::EffectPasses;
 use crate::environment_map::EnvironmentMap;
 use crate::frame_targets::FrameTargets;
 use crate::gpu_timer::GpuTimer;
@@ -40,6 +42,9 @@ pub struct BenchRenderer {
     uploaded_revision: Option<u64>,
     depth_resolve: DepthResolve,
     occlusion: AmbientOcclusion,
+    depth_of_field: DepthOfField,
+    focus_active: bool,
+    effects: EffectPasses,
     bloom: Bloom,
     smaa: Smaa,
     output_pass: OutputPass,
@@ -113,6 +118,9 @@ impl BenchRenderer {
             uploaded_revision: None,
             depth_resolve: DepthResolve::new(device),
             occlusion: AmbientOcclusion::new(device, &lookup.blue_noise, &linear_sampler, &nearest_sampler),
+            depth_of_field: DepthOfField::new(device, &linear_sampler),
+            focus_active: false,
+            effects: EffectPasses::new(&frame_layout, &linear_sampler),
             bloom: Bloom::new(device, &linear_sampler),
             smaa: Smaa::new(device, &lookup.smaa_area, &lookup.smaa_search, &linear_sampler, &nearest_sampler),
             output_pass: OutputPass::new(device, FrameTargets::CANVAS_FORMAT),
@@ -150,6 +158,20 @@ impl BenchRenderer {
 
     pub fn gpu_milliseconds(&self) -> Option<f64> {
         self.timer.as_ref().and_then(GpuTimer::last_milliseconds)
+    }
+
+    pub fn run_effects(&mut self, gpu: &GpuContext, scene: &mut BenchScene) -> bool {
+        let Some(sources) = self.effects.run(&gpu.device, &gpu.queue, scene.take_effect_work()) else {
+            return false;
+        };
+
+        scene.glow_from_gas(&sources);
+
+        true
+    }
+
+    pub fn awaiting_effects(&self) -> bool {
+        self.effects.awaiting_glow()
     }
 
     pub fn draw(
@@ -190,8 +212,8 @@ impl BenchRenderer {
         let tier = self.targets.tier;
         let layout = scene.layout();
         let scene_camera = camera.scene_camera();
-        let shadow_extent = ShadowMap::extent_for(&layout.bounds);
-        let frame = BenchFrame::new(
+        let shadow_extent = ShadowMap::extent_for(&scene.bounds());
+        let mut frame = BenchFrame::new(
             &scene_camera,
             look,
             camera.stage_scale(),
@@ -200,9 +222,12 @@ impl BenchRenderer {
             (self.targets.width, self.targets.height),
         );
 
+        frame.expose(scene.exposure(look));
+        frame.light_reactions(scene.reaction_lights());
+
         if self.uploaded_revision != Some(scene.layout_revision()) {
             let pieces: Vec<BondPiece> =
-                layout.bonds.iter().flat_map(|bond| BondPiece::drawn_of(bond, &layout.atoms)).collect();
+                layout.shown_bonds().flat_map(|bond| BondPiece::drawn_of(bond, &layout.atoms)).collect();
 
             self.spheres.write(device, queue, layout, &pieces);
             self.cylinders.write(device, queue, layout, &pieces);
@@ -225,6 +250,21 @@ impl BenchRenderer {
         queue.write_buffer(&self.frame, 0, bytemuck::bytes_of(&frame));
         self.ground.set_color(queue, look.ground);
         self.canvas_pass.write_settings(queue, self.surface_width, self.surface_height, look.background);
+        self.effects.prepare(
+            device,
+            queue,
+            &scene_camera,
+            (self.targets.width, self.targets.height),
+            f64::from(self.targets.width) / camera.viewport_width(),
+        );
+
+        let focus = scene.lens_focus().filter(|_| tier != QualityTier::Low);
+
+        self.focus_active = focus.is_some();
+
+        if let Some(focus) = &focus {
+            self.depth_of_field.write_settings(queue, scene_camera.projection().inverse().as_mat4(), focus);
+        }
 
         if tier != QualityTier::Low {
             let projection = scene_camera.webgl_projection();
@@ -234,8 +274,8 @@ impl BenchRenderer {
                 queue,
                 self.targets.width,
                 self.targets.height,
-                look.exposure,
-                look.vignette,
+                scene.exposure(look),
+                look.vignette + focus.map_or(0.0, |focus| focus.vignette_deepening),
             );
             self.occlusion.write_settings(
                 queue,
@@ -269,8 +309,10 @@ impl BenchRenderer {
         if tier == QualityTier::Low {
             self.depth_resolve.release();
             self.occlusion.release();
+            self.depth_of_field.release();
             self.output_pass.release();
         } else {
+            self.depth_of_field.fit(device, &targets.occluded, &targets.depth, render_width, render_height);
             self.depth_resolve.fit(device, &targets.scene_depth, tier == QualityTier::High);
             self.occlusion.fit(
                 device,
@@ -296,6 +338,11 @@ impl BenchRenderer {
         }
 
         self.canvas_pass.bind_canvas(device, &targets.canvas);
+        self.effects.fit(
+            device,
+            &gpu.queue,
+            (tier != QualityTier::Low).then_some((&targets.depth, render_width, render_height)),
+        );
     }
 
     fn record(
@@ -323,18 +370,23 @@ impl BenchRenderer {
             self.cylinders.draw(&mut pass, &self.frame_bind_group, tier, detail);
             self.outline_hulls.draw(&mut pass, &self.frame_bind_group, tier);
             self.label_glyphs.draw(&mut pass, &self.frame_bind_group, tier);
+            self.effects.draw_sparks(&mut pass, &self.frame_bind_group, tier);
         }
 
         match tier {
             QualityTier::High => {
                 self.depth_resolve.draw(encoder, &targets.depth);
                 self.occlusion.draw(encoder, &targets.occluded);
+                self.focus(encoder);
+                self.effects.draw_gas(encoder, &targets.occluded);
                 self.bloom.draw(encoder, &targets.processed);
                 self.output_pass.draw(encoder, &targets.canvas);
             }
             QualityTier::Medium => {
                 self.depth_resolve.draw(encoder, &targets.depth);
                 self.occlusion.draw(encoder, &targets.occluded);
+                self.focus(encoder);
+                self.effects.draw_gas(encoder, &targets.occluded);
                 self.smaa.draw(encoder, &targets.processed);
                 self.output_pass.draw(encoder, &targets.canvas);
             }
@@ -345,6 +397,12 @@ impl BenchRenderer {
 
         if let (Some(timer), Some(readback)) = (timer, readback) {
             timer.resolve(encoder, readback);
+        }
+    }
+
+    fn focus(&self, encoder: &mut wgpu::CommandEncoder) {
+        if self.focus_active {
+            self.depth_of_field.draw(encoder, &self.targets.occluded_texture);
         }
     }
 }

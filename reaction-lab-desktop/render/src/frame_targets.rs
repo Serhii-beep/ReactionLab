@@ -11,6 +11,7 @@ pub(crate) struct FrameTargets {
     pub(crate) scene_depth: wgpu::TextureView,
     pub(crate) depth: wgpu::TextureView,
     pub(crate) occluded: wgpu::TextureView,
+    pub(crate) occluded_texture: wgpu::Texture,
     pub(crate) processed: wgpu::TextureView,
     pub(crate) canvas: wgpu::TextureView,
 }
@@ -27,6 +28,19 @@ impl FrameTargets {
         let post_processed = tier != QualityTier::Low;
         let target = |label, format, sample_count| render_target(device, label, width, height, format, sample_count);
         let unused = |label, format| render_target(device, label, 1, 1, format, 1);
+        let occluded_size = if post_processed { (width, height) } else { (1, 1) };
+        let occluded_texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("occluded"),
+            size: wgpu::Extent3d { width: occluded_size.0, height: occluded_size.1, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: Self::HDR_FORMAT,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                | wgpu::TextureUsages::TEXTURE_BINDING
+                | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
 
         Self {
             tier,
@@ -44,11 +58,8 @@ impl FrameTargets {
             } else {
                 unused("depth", DepthResolve::FORMAT)
             },
-            occluded: if post_processed {
-                target("occluded", Self::HDR_FORMAT, 1)
-            } else {
-                unused("occluded", Self::HDR_FORMAT)
-            },
+            occluded: occluded_texture.create_view(&wgpu::TextureViewDescriptor::default()),
+            occluded_texture,
             processed: if post_processed {
                 target("processed", Self::HDR_FORMAT, 1)
             } else {

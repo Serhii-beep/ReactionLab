@@ -6,7 +6,7 @@ license = "MIT"
 publish = false
 
 [dependencies]
-bytemuck = { version = "1.25.2", features = ["derive"] }
+bytemuck = { version = "1.25.2", features = ["derive", "min_const_generics"] }
 glam = { version = "0.34", features = ["bytemuck"] }
 thiserror = "2"
 wgpu = "30"

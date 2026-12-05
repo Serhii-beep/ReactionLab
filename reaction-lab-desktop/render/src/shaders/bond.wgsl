@@ -5,6 +5,7 @@ struct BondInstance {
     @location(5) translation: vec3<f32>,
     @location(6) color_roughness: vec4<f32>,
     @location(7) clearcoat_emissive: vec2<f32>,
+    @location(8) glow: vec3<f32>,
 }
 
 struct BondFragment {
@@ -13,6 +14,7 @@ struct BondFragment {
     @location(1) view_normal: vec3<f32>,
     @location(2) @interpolate(flat) color_roughness: vec4<f32>,
     @location(3) @interpolate(flat) clearcoat_emissive: vec2<f32>,
+    @location(4) @interpolate(flat) glow: vec3<f32>,
 }
 
 @vertex
@@ -32,6 +34,7 @@ fn vertex_main(
         normalize((frame.view * vec4(world_normal, 0.0)).xyz),
         instance.color_roughness,
         instance.clearcoat_emissive,
+        instance.glow,
     );
 }
 
@@ -45,7 +48,7 @@ fn fragment_main(fragment: BondFragment) -> @location(0) vec4<f32> {
         color,
         fragment.color_roughness.w,
         fragment.clearcoat_emissive.x,
-        color * fragment.clearcoat_emissive.y,
+        color * fragment.clearcoat_emissive.y + fragment.glow,
     );
     let radiance = shaded_surface(
         fragment.world_position,
