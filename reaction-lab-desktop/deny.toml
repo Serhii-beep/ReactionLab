@@ -70,7 +70,10 @@ feature-depth = 1
 # A list of advisory IDs to ignore. Note that ignored advisories will still
 # output a note when they are encountered.
 ignore = [
-    { id = "RUSTSEC-2026-0192", reason = "ttf-parser is unmaintained and only draws the title of winit's Wayland window frame." }
+    { id = "RUSTSEC-2026-0192", reason = "ttf-parser is unmaintained. It reads only the fonts the app bundles (fontdb's face list for cosmic-text) and draws the title of winit's Wayland window frame." },
+    { id = "RUSTSEC-2026-0370", reason = "zvariant was merged into zbus 6. AccessKit's Linux backend (accesskit_unix 0.24) still uses zbus 5, and the portal theme read shares it." },
+    { id = "RUSTSEC-2026-0371", reason = "zbus_names was merged into zbus 6. AccessKit's Linux backend (accesskit_unix 0.24) still uses zbus 5, and the portal theme read shares it." },
+    { id = "RUSTSEC-2026-0372", reason = "zvariant_derive was merged into zbus 6. AccessKit's Linux backend (accesskit_unix 0.24) still uses zbus 5, and the portal theme read shares it." }
 ]
 # If this is true, then cargo deny will use the git executable to fetch advisory database.
 # If this is false, then it uses a built-in git library.
@@ -91,6 +94,7 @@ allow = [
     "Apache-2.0 WITH LLVM-exception",
     "BSD-2-Clause",
     "BSD-3-Clause",
+    "BSL-1.0",
     "ISC",
     "Unicode-3.0",
     "Zlib"

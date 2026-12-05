@@ -86,7 +86,7 @@ jobs:
       - name: Desktop color tokens
         run: |
           npm run desktop-tokens
-          git diff --exit-code -- ../reaction-lab-desktop/render/src/theme_colors.rs
+          git diff --exit-code -- ../reaction-lab-desktop/render/src/theme_colors.rs ../reaction-lab-desktop/ui/src/design_tokens.rs
 
       - name: Desktop DFG table
         run: |
@@ -102,6 +102,11 @@ jobs:
         run: |
           npm run desktop-glyphs
           git diff --exit-code -- ../reaction-lab-desktop/render/assets ../reaction-lab-desktop/render/src/label_glyph_layouts.rs
+
+      - name: Desktop icons
+        run: |
+          npm run desktop-icons
+          git diff --exit-code -- ../reaction-lab-desktop/ui/src/icon_name.rs
 
       - name: Publish the chemistry engine
         run: npm run chemistry

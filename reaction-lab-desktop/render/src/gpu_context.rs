@@ -35,6 +35,14 @@ impl GpuContext {
         Ok(Self { instance, adapter, device, queue })
     }
 
+    pub fn device(&self) -> &wgpu::Device {
+        &self.device
+    }
+
+    pub fn queue(&self) -> &wgpu::Queue {
+        &self.queue
+    }
+
     pub fn create_surface(
         &self,
         target: impl Into<wgpu::SurfaceTarget<'static>>,

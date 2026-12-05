@@ -13,6 +13,7 @@ use crate::depth_resolve::DepthResolve;
 use crate::dfg_texture::DfgTexture;
 use crate::effect_passes::EffectPasses;
 use crate::environment_map::EnvironmentMap;
+use crate::frame_overlay::FrameOverlay;
 use crate::frame_targets::FrameTargets;
 use crate::gpu_timer::GpuTimer;
 use crate::ground::Ground;
@@ -25,12 +26,13 @@ use crate::shadow_caster_state::ShadowCasterState;
 use crate::shadow_map::ShadowMap;
 use crate::smaa::Smaa;
 use crate::sphere_impostors::SphereImpostors;
-use crate::{BenchCamera, BenchScene, FrameOutcome, GpuContext, LevelOfDetail, Look, QualityTier, SceneSurface};
+use crate::{
+    BenchArea, BenchCamera, BenchScene, FrameOutcome, GpuContext, LevelOfDetail, Look, QualityTier, SceneSurface,
+};
 
 pub struct BenchRenderer {
     targets: FrameTargets,
-    surface_width: u32,
-    surface_height: u32,
+    area: BenchArea,
     frame: wgpu::Buffer,
     frame_bind_group: wgpu::BindGroup,
     ground: Ground,
@@ -55,8 +57,7 @@ pub struct BenchRenderer {
 impl BenchRenderer {
     pub fn new(
         gpu: &GpuContext,
-        width: u32,
-        height: u32,
+        area: BenchArea,
         resolution_scale: f64,
         tier: QualityTier,
         output_format: wgpu::TextureFormat,
@@ -105,8 +106,7 @@ impl BenchRenderer {
         });
         let mut renderer = Self {
             targets: FrameTargets::new(device, tier, 1, 1),
-            surface_width: 0,
-            surface_height: 0,
+            area,
             frame,
             frame_bind_group,
             ground: Ground::new(device, &frame_layout),
@@ -128,26 +128,29 @@ impl BenchRenderer {
             timer: None,
         };
 
-        renderer.rebuild(gpu, width, height, resolution_scale, tier);
+        renderer.rebuild(gpu, area, resolution_scale, tier);
 
         renderer
     }
 
-    pub fn fit(&mut self, gpu: &GpuContext, width: u32, height: u32, resolution_scale: f64, tier: QualityTier) {
-        if width == 0 || height == 0 {
+    pub fn fit(&mut self, gpu: &GpuContext, area: BenchArea, resolution_scale: f64, tier: QualityTier) {
+        if area.surface_width == 0 || area.surface_height == 0 {
             return;
         }
 
-        let (render_width, render_height) = Self::render_size(width, height, resolution_scale);
+        let (render_width, render_height) = Self::render_size(area.width(), area.height(), resolution_scale);
         let unchanged =
             self.targets.tier == tier && self.targets.width == render_width && self.targets.height == render_height;
 
-        self.surface_width = width;
-        self.surface_height = height;
+        self.area = area;
 
         if !unchanged {
-            self.rebuild(gpu, width, height, resolution_scale, tier);
+            self.rebuild(gpu, area, resolution_scale, tier);
         }
+    }
+
+    pub fn area(&self) -> BenchArea {
+        self.area
     }
 
     pub fn time_gpu(&mut self, gpu: &GpuContext) {
@@ -181,7 +184,7 @@ impl BenchRenderer {
         look: &Look,
         camera: &BenchCamera,
         scene: &BenchScene,
-        before_present: impl FnOnce(),
+        overlay: &mut impl FrameOverlay,
     ) -> FrameOutcome {
         if let Some(timer) = &mut self.timer {
             timer.collect(&gpu.device);
@@ -191,13 +194,24 @@ impl BenchRenderer {
 
         let readback = self.timer.as_ref().and_then(GpuTimer::free_readback);
         let recorded = Cell::new(false);
+        let overlay = Cell::new(Some(overlay));
         let outcome = surface.present(
             gpu,
             |encoder, view| {
                 self.record(encoder, view, scene.detail(), readback);
+
+                if let Some(overlay_now) = overlay.take() {
+                    overlay_now.draw(encoder, view, &self.targets.canvas);
+                    overlay.set(Some(overlay_now));
+                }
+
                 recorded.set(true);
             },
-            before_present,
+            || {
+                if let Some(overlay_now) = overlay.take() {
+                    overlay_now.before_present();
+                }
+            },
         );
 
         if let (Some(timer), Some(readback), true) = (&mut self.timer, readback, recorded.get()) {
@@ -249,7 +263,7 @@ impl BenchRenderer {
         self.label_glyphs.write(device, queue, &scene.label_placements(camera, &look.label_ink), &scene_camera);
         queue.write_buffer(&self.frame, 0, bytemuck::bytes_of(&frame));
         self.ground.set_color(queue, look.ground);
-        self.canvas_pass.write_settings(queue, self.surface_width, self.surface_height, look.background);
+        self.canvas_pass.write_settings(queue, self.area, look.background);
         self.effects.prepare(
             device,
             queue,
@@ -296,12 +310,11 @@ impl BenchRenderer {
         (scaled(width), scaled(height))
     }
 
-    fn rebuild(&mut self, gpu: &GpuContext, width: u32, height: u32, resolution_scale: f64, tier: QualityTier) {
+    fn rebuild(&mut self, gpu: &GpuContext, area: BenchArea, resolution_scale: f64, tier: QualityTier) {
         let device = &gpu.device;
-        let (render_width, render_height) = Self::render_size(width, height, resolution_scale);
+        let (render_width, render_height) = Self::render_size(area.width(), area.height(), resolution_scale);
 
-        self.surface_width = width;
-        self.surface_height = height;
+        self.area = area;
         self.targets = FrameTargets::new(device, tier, render_width, render_height);
 
         let targets = &self.targets;

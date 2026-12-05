@@ -1,5 +1,6 @@
 use glam::Vec4;
 
+use crate::BenchArea;
 use crate::fullscreen_pass::{cleared, draw_fullscreen, fullscreen_pipeline};
 use crate::layout_entries::{sampler_entry, texture_entry, uniform_entry};
 use crate::srgb::srgb_encode;
@@ -36,7 +37,7 @@ impl CanvasPass {
             fullscreen_pipeline(device, &shader, "fragment_main", &layout, &[Some(surface_format.into())], &[]);
         let settings = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("canvas settings"),
-            size: size_of::<[Vec4; 2]>() as u64,
+            size: size_of::<[Vec4; 3]>() as u64,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -56,9 +57,10 @@ impl CanvasPass {
         }));
     }
 
-    pub(crate) fn write_settings(&self, queue: &wgpu::Queue, width: u32, height: u32, background: wgpu::Color) {
+    pub(crate) fn write_settings(&self, queue: &wgpu::Queue, area: BenchArea, background: wgpu::Color) {
         let settings = [
-            Vec4::new(width as f32, height as f32, 0.0, 0.0),
+            Vec4::new(area.surface_width as f32, area.surface_height as f32, 0.0, 0.0),
+            Vec4::new(0.0, area.top as f32, area.width() as f32, area.height() as f32),
             Vec4::new(
                 srgb_encode(background.r) as f32,
                 srgb_encode(background.g) as f32,
