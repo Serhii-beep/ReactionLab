@@ -4,5 +4,6 @@ pub(crate) enum CatalogOutcome {
     NotFound,
     Rejected,
     Unreachable,
+    Unavailable,
     Failed,
 }

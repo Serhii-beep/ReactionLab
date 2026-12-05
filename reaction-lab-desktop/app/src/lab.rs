@@ -109,6 +109,7 @@ pub(crate) struct Lab {
     previous_bench: Vec<WorkspaceItem>,
     announced_reactions: String,
     catalog_notice: Option<u64>,
+    offline_notice: Option<u64>,
     scene_requests: Vec<SceneRequest>,
     settings: LabSettings,
     revision: u64,
@@ -174,6 +175,7 @@ impl Lab {
             previous_bench: Vec::new(),
             announced_reactions: String::new(),
             catalog_notice: None,
+            offline_notice: None,
             scene_requests: Vec::new(),
             settings,
             revision: 0,
@@ -1223,7 +1225,7 @@ impl Lab {
                         self.palette_listing.restart(&mut self.catalog);
                         self.element_listing.restart(&mut self.catalog);
                     }
-                    CatalogEvent::AvailabilityChanged => self.notice_catalog(),
+                    CatalogEvent::AvailabilityChanged | CatalogEvent::ConnectivityChanged => self.notice_catalog(),
                     CatalogEvent::ElementsChanged => self.load_engine(),
                     CatalogEvent::ReferenceChanged => {
                         self.buildable = self.catalog.reference().and_then(Self::buildable_symbols_of);
@@ -1285,7 +1287,23 @@ impl Lab {
     }
 
     fn notice_catalog(&mut self) {
-        if self.catalog.failed() {
+        let offline = self.catalog.offline();
+
+        if offline {
+            if self.offline_notice.is_none() {
+                self.offline_notice = Some(self.toasts.show(
+                    ToastTone::Warning,
+                    self.text("app.offline.title"),
+                    Some(self.text("app.offline.detail")),
+                    true,
+                ));
+            }
+        } else if let Some(notice) = self.offline_notice.take() {
+            self.toasts.dismiss(notice);
+            self.reconnected();
+        }
+
+        if self.catalog.failed() && !offline {
             if self.catalog_notice.is_none() {
                 self.catalog_notice = Some(self.toasts.show(
                     ToastTone::Warning,
@@ -1296,6 +1314,20 @@ impl Lab {
             }
         } else if let Some(notice) = self.catalog_notice.take() {
             self.toasts.dismiss(notice);
+        }
+    }
+
+    fn reconnected(&mut self) {
+        if self.palette_listing.unavailable() {
+            self.palette_listing.restart(&mut self.catalog);
+        }
+
+        if self.element_listing.unavailable() {
+            self.element_listing.restart(&mut self.catalog);
+        }
+
+        if self.reactions.failure().is_some() {
+            self.reactions.match_bench(&mut self.catalog, &Self::catalog_ids_of(&self.workspace.substance_ids()), true);
         }
     }
 

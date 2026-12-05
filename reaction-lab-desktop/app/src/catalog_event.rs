@@ -5,6 +5,7 @@ use crate::answer_topic::AnswerTopic;
 pub(crate) enum CatalogEvent {
     ReleaseChanged,
     AvailabilityChanged,
+    ConnectivityChanged,
     ElementsChanged,
     ReferenceChanged,
     DetailsChanged,

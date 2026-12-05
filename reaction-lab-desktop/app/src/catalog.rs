@@ -25,6 +25,7 @@ pub(crate) struct Catalog {
     manifest: Option<CatalogManifest>,
     moved_to: Option<String>,
     failed: bool,
+    offline: bool,
     manifest_ticket: Option<u64>,
     recovery_at: Option<Instant>,
     pending: HashMap<u64, PendingFetch>,
@@ -32,7 +33,7 @@ pub(crate) struct Catalog {
     elements: Vec<ElementSummary>,
     elements_document: Option<String>,
     reference: Option<String>,
-    reference_loading: bool,
+    reference_document: Option<String>,
     details: HashMap<String, SubstanceDetail>,
     detail_failures: HashSet<String>,
     detail_pending: HashSet<String>,
@@ -50,6 +51,7 @@ impl Catalog {
             manifest: None,
             moved_to: None,
             failed: false,
+            offline: false,
             manifest_ticket: None,
             recovery_at: None,
             pending: HashMap::new(),
@@ -57,12 +59,16 @@ impl Catalog {
             elements: Vec::new(),
             elements_document: None,
             reference: None,
-            reference_loading: false,
+            reference_document: None,
             details: HashMap::new(),
             detail_failures: HashSet::new(),
             detail_pending: HashSet::new(),
             events: Vec::new(),
         };
+
+        if let Some(manifest) = catalog.client.cached_manifest() {
+            catalog.adopt(manifest);
+        }
 
         catalog.load_manifest();
 
@@ -84,6 +90,10 @@ impl Catalog {
 
     pub(crate) fn failed(&self) -> bool {
         self.manifest.is_none() && self.failed
+    }
+
+    pub(crate) fn offline(&self) -> bool {
+        self.offline
     }
 
     pub(crate) fn elements(&self) -> &[ElementSummary] {
@@ -150,13 +160,13 @@ impl Catalog {
     }
 
     pub(crate) fn reload(&mut self) {
-        if self.failed() && self.manifest_ticket.is_none() {
+        if (self.failed() || self.offline) && self.manifest_ticket.is_none() {
             self.load_manifest();
         }
     }
 
     pub(crate) fn next_deadline(&self) -> Option<Instant> {
-        self.recovery_at.filter(|_| self.failed())
+        self.recovery_at.filter(|_| self.failed() || self.offline)
     }
 
     pub(crate) fn tick(&mut self, now: Instant) {
@@ -167,13 +177,64 @@ impl Catalog {
     }
 
     pub(crate) fn receive(&mut self, reply: CatalogReply) {
-        match self.pending.remove(&reply.ticket) {
+        let reconnected = !reply.from_cache && self.note_contact(&reply.outcome);
+        let fetch = self.pending.remove(&reply.ticket);
+        let manifest_answered = matches!(fetch, Some(PendingFetch::Manifest));
+
+        match fetch {
             Some(PendingFetch::Manifest) => self.receive_manifest(reply.outcome),
             Some(PendingFetch::Elements { document }) => self.receive_elements(&document, reply.outcome),
             Some(PendingFetch::Reference { document }) => self.receive_reference(&document, reply.outcome),
             Some(PendingFetch::Answer(fetch)) => self.receive_answer(fetch, reply.outcome),
             None => {}
         }
+
+        if reconnected {
+            if !manifest_answered {
+                self.load_manifest();
+            }
+
+            self.reconnected();
+        }
+    }
+
+    fn note_contact(&mut self, outcome: &CatalogOutcome) -> bool {
+        let offline = matches!(outcome, CatalogOutcome::Unreachable);
+
+        if offline == self.offline {
+            return false;
+        }
+
+        self.offline = offline;
+        self.events.push(CatalogEvent::ConnectivityChanged);
+
+        if offline {
+            if self.recovery_at.is_none() {
+                self.schedule_recovery();
+            }
+
+            return false;
+        }
+
+        if !self.failed() {
+            self.recovery_at = None;
+        }
+
+        true
+    }
+
+    fn reconnected(&mut self) {
+        for substance_id in std::mem::take(&mut self.detail_failures) {
+            self.ensure_detail(&substance_id);
+        }
+
+        self.load_elements();
+        self.load_reference();
+    }
+
+    fn schedule_recovery(&mut self) {
+        self.recovery_at =
+            Some(Instant::now() + Duration::from_secs_f64(Self::RECOVERY_SECONDS * (0.5 + CatalogWorker::jitter())));
     }
 
     fn load_manifest(&mut self) {
@@ -203,15 +264,19 @@ impl Catalog {
                     self.events.push(CatalogEvent::AvailabilityChanged);
                 }
 
-                self.recovery_at = Some(
-                    Instant::now() + Duration::from_secs_f64(Self::RECOVERY_SECONDS * (0.5 + CatalogWorker::jitter())),
-                );
+                self.schedule_recovery();
 
                 for fetch in std::mem::take(&mut self.awaiting_manifest) {
                     self.fail_answer(fetch.topic, AnswerFailure::Unavailable);
                 }
             }
-            None => self.flush_awaiting(),
+            None => {
+                if self.offline {
+                    self.schedule_recovery();
+                }
+
+                self.flush_awaiting();
+            }
         }
     }
 
@@ -236,7 +301,7 @@ impl Catalog {
         }
 
         if before.is_some() && before.as_deref() != self.release() {
-            self.events.push(CatalogEvent::ReleaseChanged);
+            self.release_moved();
         }
 
         self.load_elements();
@@ -301,22 +366,23 @@ impl Catalog {
     }
 
     fn load_reference(&mut self) {
-        if self.reference.is_some() || self.reference_loading {
-            return;
-        }
-
         let Some(document) = self.manifest.as_ref().map(|manifest| manifest.documents.reference.clone()) else {
             return;
         };
-        let ticket = self.client.document(&document);
+        let already = self.reference_document.as_deref() == Some(document.as_str())
+            || self
+                .pending
+                .values()
+                .any(|fetch| matches!(fetch, PendingFetch::Reference { document: loading } if *loading == document));
 
-        self.reference_loading = true;
-        self.pending.insert(ticket, PendingFetch::Reference { document });
+        if !already {
+            let ticket = self.client.document(&document);
+
+            self.pending.insert(ticket, PendingFetch::Reference { document });
+        }
     }
 
     fn receive_reference(&mut self, document: &str, outcome: CatalogOutcome) {
-        self.reference_loading = false;
-
         let wanted = self.manifest.as_ref().map(|manifest| manifest.documents.reference.as_str());
 
         if let CatalogOutcome::Answered { body, .. } = outcome
@@ -324,7 +390,20 @@ impl Catalog {
             && serde_json::from_str::<serde::de::IgnoredAny>(&body).is_ok()
         {
             self.reference = Some(body);
+            self.reference_document = Some(document.to_string());
             self.events.push(CatalogEvent::ReferenceChanged);
+        }
+    }
+
+    fn release_moved(&mut self) {
+        self.events.push(CatalogEvent::ReleaseChanged);
+
+        let substance_ids: Vec<String> =
+            self.details.keys().filter(|substance_id| !self.detail_pending.contains(*substance_id)).cloned().collect();
+
+        for substance_id in substance_ids {
+            self.detail_pending.insert(substance_id.clone());
+            self.ask(AnswerTopic::Detail { substance_id: substance_id.clone() }, format!("substances/{substance_id}"));
         }
     }
 
@@ -351,7 +430,7 @@ impl Catalog {
                     && named.as_str() > current
                 {
                     self.moved_to = Some(named);
-                    self.events.push(CatalogEvent::ReleaseChanged);
+                    self.release_moved();
                     self.load_manifest();
                 }
 
@@ -363,7 +442,9 @@ impl Catalog {
             }
             CatalogOutcome::NotFound => self.fail_answer(fetch.topic, AnswerFailure::NotFound),
             CatalogOutcome::Rejected => self.fail_answer(fetch.topic, AnswerFailure::Rejected),
-            CatalogOutcome::Unreachable => self.fail_answer(fetch.topic, AnswerFailure::Unavailable),
+            CatalogOutcome::Unreachable | CatalogOutcome::Unavailable => {
+                self.fail_answer(fetch.topic, AnswerFailure::Unavailable);
+            }
             CatalogOutcome::Failed => self.fail_answer(fetch.topic, AnswerFailure::Failed),
         }
     }
@@ -376,9 +457,10 @@ impl Catalog {
                 Ok(detail) => {
                     self.details.insert(substance_id.clone(), detail);
                 }
-                Err(_) => {
+                Err(_) if !self.details.contains_key(substance_id) => {
                     self.detail_failures.insert(substance_id.clone());
                 }
+                Err(_) => {}
             }
 
             self.events.push(CatalogEvent::DetailsChanged);
@@ -392,7 +474,11 @@ impl Catalog {
     fn fail_answer(&mut self, topic: AnswerTopic, failure: AnswerFailure) {
         if let AnswerTopic::Detail { substance_id } = &topic {
             self.detail_pending.remove(substance_id);
-            self.detail_failures.insert(substance_id.clone());
+
+            if !self.details.contains_key(substance_id) {
+                self.detail_failures.insert(substance_id.clone());
+            }
+
             self.events.push(CatalogEvent::DetailsChanged);
 
             return;
