@@ -14,6 +14,8 @@ impl BadgeView {
     pub(crate) fn frame(style: &ShellStyle, tone: BadgeTone) -> Element<LabMessage> {
         let colors = &style.colors;
         let (surface, text) = match tone {
+            BadgeTone::Neutral => (colors.surface_active, colors.text_secondary),
+            BadgeTone::Info => (colors.info, colors.accent_contrast),
             BadgeTone::Success => (colors.success, colors.accent_contrast),
             BadgeTone::Warning => (colors.warning, colors.accent_contrast),
         };

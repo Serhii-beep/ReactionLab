@@ -199,6 +199,12 @@ impl PaletteView {
                 .min_width_zero()
                 .child(ChemFormulaView::build(style, &substance.formula, 0, substance.state_at_room_temperature, text))
                 .child(name(&substance.name)),
+            PaletteChoice::Molecule(molecule) => Element::container()
+                .row()
+                .gap(DesignTokens::SPACE_2)
+                .min_width_zero()
+                .child(ChemFormulaView::build(style, &molecule.hill_formula, 0, None, text))
+                .child(name(&molecule.name)),
             PaletteChoice::Element(element) => Element::container()
                 .row()
                 .center_items()
@@ -222,6 +228,15 @@ impl PaletteView {
                         )),
                 )
                 .child(name(&element.name)),
+            PaletteChoice::Build | PaletteChoice::Conditions => Element::container()
+                .row()
+                .gap(DesignTokens::SPACE_2)
+                .min_width_zero()
+                .child(Element::icon(IconMark::new(
+                    if option.choice == PaletteChoice::Build { IconName::Hexagon } else { IconName::Thermometer },
+                    14.0,
+                )))
+                .child(name(&option.label)),
             PaletteChoice::Reaction(reaction) => ChemEquationView::build(
                 style,
                 reaction,

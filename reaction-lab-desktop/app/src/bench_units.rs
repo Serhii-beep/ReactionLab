@@ -115,7 +115,7 @@ impl BenchUnits {
         )
     }
 
-    fn unit_of_ions(
+    pub(crate) fn unit_of_ions(
         ions: &[LatticeIon],
         phase: Phase,
         elements: &HashMap<&str, &ElementSummary>,

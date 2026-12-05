@@ -29,10 +29,11 @@ impl TextCache {
         block: &TextBlock,
         hash: u64,
         width: Option<f32>,
-    ) -> (f32, f32) {
+    ) -> (f32, f32, Option<f32>) {
         let buffer = self.buffer(fonts, block, hash, width);
+        let (measured_width, measured_height) = TextLayouter::extent_of(buffer);
 
-        TextLayouter::extent_of(buffer)
+        (measured_width, measured_height, TextLayouter::first_baseline_of(buffer))
     }
 
     pub(crate) fn buffer(

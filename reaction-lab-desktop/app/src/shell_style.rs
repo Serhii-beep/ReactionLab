@@ -13,6 +13,7 @@ pub(crate) struct ShellStyle {
 impl ShellStyle {
     pub(crate) const DESKTOP_WIDTH: f32 = 1280.0;
     pub(crate) const COMPACT_WIDTH: f32 = 768.0;
+    pub(crate) const SCROLLBAR_GUTTER: f32 = 11.0;
 
     pub(crate) fn new(dark: bool, width: f32) -> Self {
         Self { colors: ShellColors::of(dark), dark, until_desktop: width < Self::DESKTOP_WIDTH }

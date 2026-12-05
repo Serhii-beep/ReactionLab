@@ -6,6 +6,7 @@ pub(crate) enum CatalogEvent {
     ReleaseChanged,
     AvailabilityChanged,
     ElementsChanged,
+    ReferenceChanged,
     DetailsChanged,
     Answered { topic: AnswerTopic, body: String },
     Unanswered { topic: AnswerTopic, failure: AnswerFailure },

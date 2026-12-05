@@ -1,4 +1,9 @@
+use std::collections::HashMap;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
+
+use reaction_lab_render::BenchAmbient;
+use reaction_lab_ui::SlidePhase;
 
 use winit::event_loop::EventLoopProxy;
 
@@ -6,34 +11,56 @@ use crate::answer_failure::AnswerFailure;
 use crate::answer_topic::AnswerTopic;
 use crate::app_event::AppEvent;
 use crate::bench_change::BenchChange;
+use crate::bench_prediction::BenchPrediction;
 use crate::bench_units::BenchUnits;
+use crate::builder_status::BuilderStatus;
+use crate::builder_target::BuilderTarget;
 use crate::catalog::Catalog;
 use crate::catalog_event::CatalogEvent;
 use crate::catalog_reply::CatalogReply;
+use crate::conditions_analysis::ConditionsAnalysis;
+use crate::conditions_fix_kind::ConditionsFixKind;
+use crate::conditions_format::ConditionsFormat;
 use crate::cursor_page::CursorPage;
 use crate::element_summary::ElementSummary;
+use crate::engine::Engine;
+use crate::engine_reply::EngineReply;
+use crate::engine_topic::EngineTopic;
+use crate::focused_conditions::FocusedConditions;
 use crate::grid_step::GridStep;
 use crate::hovered_unit::HoveredUnit;
+use crate::lab_conditions::LabConditions;
 use crate::lab_message::LabMessage;
 use crate::lab_settings::LabSettings;
+use crate::lab_states::LabStates;
 use crate::language::Language;
 use crate::listing_kind::ListingKind;
+use crate::matter_state::MatterState;
 use crate::message_argument::MessageArgument;
 use crate::messages::Messages;
 use crate::missing_reactant::MissingReactant;
+use crate::molecule_builder::MoleculeBuilder;
 use crate::palette_choice::PaletteChoice;
 use crate::palette_option::PaletteOption;
 use crate::periodic_cell::PeriodicCell;
 use crate::reaction_matches::ReactionMatches;
+use crate::reaction_outcome::ReactionOutcome;
+use crate::reaction_run::ReactionRun;
+use crate::reaction_script_builder::ReactionScriptBuilder;
 use crate::reaction_summary::ReactionSummary;
+use crate::readiness::Readiness;
+use crate::run_event::RunEvent;
+use crate::run_status::RunStatus;
 use crate::scene_request::SceneRequest;
 use crate::scored_reaction::ScoredReaction;
 use crate::search_key::SearchKey;
+use crate::select_menu::SelectMenu;
 use crate::substance_listing::SubstanceListing;
 use crate::substance_summary::SubstanceSummary;
 use crate::theme_choice::ThemeChoice;
 use crate::toast_tone::ToastTone;
 use crate::toasts::Toasts;
+use crate::user_molecules::UserMolecules;
 use crate::workspace::Workspace;
 use crate::workspace_item::WorkspaceItem;
 
@@ -44,6 +71,14 @@ pub(crate) struct Lab {
     pub(crate) palette_listing: SubstanceListing,
     pub(crate) element_listing: SubstanceListing,
     pub(crate) reactions: ReactionMatches,
+    pub(crate) conditions: LabConditions,
+    pub(crate) analysis: ConditionsAnalysis,
+    pub(crate) engine: Engine,
+    pub(crate) run: ReactionRun,
+    pub(crate) prediction: BenchPrediction,
+    pub(crate) builder: MoleculeBuilder,
+    pub(crate) molecules: UserMolecules,
+    pub(crate) builder_hovered: Option<BuilderTarget>,
     pub(crate) toasts: Toasts,
     pub(crate) palette_open: bool,
     pub(crate) palette_query: String,
@@ -53,6 +88,8 @@ pub(crate) struct Lab {
     pub(crate) table_element: Option<String>,
     pub(crate) about_open: bool,
     pub(crate) about_substance_id: Option<String>,
+    pub(crate) conditions_open: bool,
+    pub(crate) reaction_menu: SelectMenu,
     pub(crate) language_menu_open: bool,
     pub(crate) theme_menu_open: bool,
     pub(crate) theme_choice: ThemeChoice,
@@ -60,10 +97,15 @@ pub(crate) struct Lab {
     pub(crate) clicked_unit_id: Option<String>,
     pub(crate) stocking_reaction_id: Option<String>,
     pub(crate) announcement: String,
+    pub(crate) scrub_hover: Option<f32>,
     requested_selection: Option<String>,
     palette_search_due: Option<Instant>,
     palette_identities: Vec<String>,
     stock_pending: Vec<MissingReactant>,
+    adding_pending: Vec<(String, String)>,
+    reduced_motion: bool,
+    buildable: Option<Vec<String>>,
+    announced_builder: String,
     previous_bench: Vec<WorkspaceItem>,
     announced_reactions: String,
     catalog_notice: Option<u64>,
@@ -77,6 +119,7 @@ impl Lab {
     const SUBSTANCE_LIMIT: usize = 8;
     const ELEMENT_LIMIT: usize = 3;
     const REACTION_LIMIT: usize = 3;
+    const MOLECULE_LIMIT: usize = 5;
 
     pub(crate) fn new(proxy: &EventLoopProxy<AppEvent>) -> Self {
         let settings = LabSettings::load();
@@ -93,6 +136,14 @@ impl Lab {
             palette_listing,
             element_listing: SubstanceListing::new(ListingKind::Element),
             reactions: ReactionMatches::new(),
+            conditions: LabConditions::standard(),
+            analysis: ConditionsAnalysis::new(),
+            engine: Engine::start(proxy),
+            run: ReactionRun::new(),
+            prediction: BenchPrediction::new(),
+            builder: MoleculeBuilder::new(),
+            molecules: UserMolecules::load(),
+            builder_hovered: None,
             toasts: Toasts::new(),
             palette_open: false,
             palette_query: String::new(),
@@ -102,6 +153,8 @@ impl Lab {
             table_element: None,
             about_open: false,
             about_substance_id: None,
+            conditions_open: false,
+            reaction_menu: SelectMenu::default(),
             language_menu_open: false,
             theme_menu_open: false,
             theme_choice: settings.theme(),
@@ -109,10 +162,15 @@ impl Lab {
             clicked_unit_id: None,
             stocking_reaction_id: None,
             announcement: String::new(),
+            scrub_hover: None,
             requested_selection: None,
             palette_search_due: None,
             palette_identities: Vec::new(),
             stock_pending: Vec::new(),
+            adding_pending: Vec::new(),
+            reduced_motion: false,
+            buildable: Some(Vec::new()),
+            announced_builder: String::new(),
             previous_bench: Vec::new(),
             announced_reactions: String::new(),
             catalog_notice: None,
@@ -151,7 +209,192 @@ impl Lab {
     }
 
     pub(crate) fn ready_count(&self) -> usize {
-        self.scored_reactions().iter().filter(|scored| scored.readiness.runnable).count()
+        self.analysis.runnable_count(&self.scored_reactions(), self.conditions)
+    }
+
+    pub(crate) fn run_active(&self) -> bool {
+        self.run.active()
+    }
+
+    pub(crate) fn builder_active(&self) -> bool {
+        self.builder.open
+    }
+
+    pub(crate) fn builder_single_keys(&self) -> bool {
+        self.settings.builder_keys.as_deref() != Some("off")
+    }
+
+    pub(crate) fn buildable_elements(&self) -> Vec<ElementSummary> {
+        let mut elements: Vec<ElementSummary> = self
+            .catalog
+            .elements()
+            .iter()
+            .filter(|element| self.buildable.as_ref().is_some_and(|buildable| buildable.contains(&element.symbol)))
+            .cloned()
+            .collect();
+
+        elements.sort_by_key(|element| element.atomic_number);
+
+        elements
+    }
+
+    pub(crate) fn builder_point_group(&self) -> Option<String> {
+        if !self.builder.complete() {
+            return None;
+        }
+
+        self.builder.analysis.placed.as_ref()?.point_group.as_ref().map(|group| group.schoenflies.clone())
+    }
+
+    pub(crate) fn builder_busy(&self) -> bool {
+        !self.builder.analysis.up_to_date(self.builder.editor.sketch()) || self.builder.catalog.matching
+    }
+
+    pub(crate) fn builder_status(&self) -> Option<BuilderStatus> {
+        let editor = &self.builder.editor;
+
+        BuilderStatus::of(
+            editor.is_empty(),
+            self.builder.description(),
+            self.builder.analysis.failure.is_some() || self.buildable.is_none(),
+            editor.connected(),
+        )
+    }
+
+    pub(crate) fn builder_hover(&mut self, target: Option<BuilderTarget>) -> bool {
+        if target == self.builder_hovered {
+            return false;
+        }
+
+        self.builder_hovered = target;
+        self.revision += 1;
+
+        true
+    }
+
+    pub(crate) fn builder_click(&mut self, target: Option<BuilderTarget>, additive: bool) {
+        let sketch = self.builder.editor.sketch().clone();
+        let editor = &mut self.builder.editor;
+
+        match target {
+            None => editor.clear_selection(),
+            Some(BuilderTarget::Atom(key)) => {
+                if let Some(atom) = sketch.index_of_key(key) {
+                    editor.pick_atom(atom, additive);
+                }
+            }
+            Some(BuilderTarget::OpenValence { owner_key, .. }) => {
+                let up_to_date = self.builder.analysis.up_to_date(&sketch);
+
+                if let Some(owner) = sketch.index_of_key(owner_key).filter(|_| up_to_date) {
+                    let element = self.builder.element.clone();
+
+                    self.builder.editor.attach_to(owner, &element);
+                }
+            }
+            Some(BuilderTarget::Bond(from_key, to_key)) => {
+                if let (Some(from), Some(to)) = (sketch.index_of_key(from_key), sketch.index_of_key(to_key)) {
+                    editor.pick_bond(from, to);
+                }
+            }
+        }
+
+        self.settle();
+    }
+
+    pub(crate) fn energy_diagram_open(&self) -> bool {
+        self.settings.energy_diagram.as_deref() != Some("closed")
+    }
+
+    pub(crate) fn set_reduced_motion(&mut self, reduced_motion: bool) {
+        self.reduced_motion = reduced_motion;
+    }
+
+    pub(crate) fn observe_run(&mut self, elapsed_seconds: f64, finished: bool) -> bool {
+        let ticked = self.run.tick(elapsed_seconds);
+
+        if finished {
+            let status = self.run.status;
+
+            if let Some(outcome) = self.run.mark_finished() {
+                self.workspace.apply_outcome(&outcome);
+                self.run.remember_committed(self.workspace.entries().to_vec());
+                self.settle();
+
+                return true;
+            }
+
+            if self.run.status != status {
+                self.revision += 1;
+
+                return true;
+            }
+        }
+
+        if ticked {
+            self.revision += 1;
+        }
+
+        ticked
+    }
+
+    pub(crate) fn conditions_reaction(&self) -> Option<ReactionSummary> {
+        let scored = self.scored_reactions();
+
+        self.analysis.focused_reaction(&scored).cloned()
+    }
+
+    pub(crate) fn conditions_focused(&self, reaction: &ReactionSummary) -> Option<FocusedConditions> {
+        self.analysis.focused.clone().filter(|focused| focused.reaction.id == reaction.id)
+    }
+
+    pub(crate) fn conditions_label(&self) -> String {
+        if self.conditions.is_standard() {
+            return self.text("app.conditions");
+        }
+
+        self.format(
+            "app.conditionsValue",
+            &[
+                ("celsius", self.conditions.celsius().into()),
+                ("atmospheres", ConditionsFormat::atmospheres(self.conditions.kilopascals, self.language()).into()),
+            ],
+        )
+    }
+
+    pub(crate) fn reaction_menu_labels(&self) -> (Vec<String>, Option<usize>) {
+        let scored = self.scored_reactions();
+        let focused = self.analysis.focused_reaction(&scored).map(|reaction| reaction.id.clone());
+        let labels = scored.iter().map(|entry| entry.reaction.name.clone()).collect();
+        let selected = scored.iter().position(|entry| Some(&entry.reaction.id) == focused.as_ref());
+
+        (labels, selected)
+    }
+
+    pub(crate) fn state_overrides(&self) -> HashMap<String, MatterState> {
+        LabStates::overrides(self.catalog.details(), self.catalog.elements(), self.conditions)
+    }
+
+    pub(crate) fn bench_ambient(&self) -> BenchAmbient {
+        if self.builder.open {
+            return BenchAmbient::room();
+        }
+
+        let overrides = self.state_overrides();
+
+        BenchAmbient {
+            kelvin: self.conditions.kelvin,
+            phase_by_substance_id: self
+                .catalog
+                .details()
+                .values()
+                .map(|detail| {
+                    let state = overrides.get(&detail.id).copied().or(detail.state_at_room_temperature);
+
+                    (detail.id.clone(), BenchUnits::phase_of(state))
+                })
+                .collect(),
+        }
     }
 
     pub(crate) fn hud_substance(&self) -> Option<&SubstanceSummary> {
@@ -170,20 +413,44 @@ impl Lab {
 
     pub(crate) fn palette_options(&self) -> Vec<PaletteOption> {
         let needle = self.palette_query.trim().to_lowercase();
+        let actions = self.text("lab.palette.actions");
         let substances = self.text("lab.palette.substances");
         let elements = self.text("lab.palette.elements");
         let reactions = self.text("lab.palette.reactions");
+        let molecules = self.text("lab.palette.molecules");
         let mut options: Vec<PaletteOption> = self
-            .palette_listing
-            .items()
+            .molecules
+            .molecules
             .iter()
-            .take(Self::SUBSTANCE_LIMIT)
-            .map(|substance| PaletteOption {
+            .filter(|molecule| {
+                molecule.name.to_lowercase().contains(&needle)
+                    || molecule.hill_formula.to_lowercase().starts_with(&needle)
+            })
+            .take(Self::MOLECULE_LIMIT)
+            .map(|molecule| PaletteOption {
+                label: format!("{} {}", molecule.hill_formula, molecule.name),
+                group: molecules.clone(),
+                choice: PaletteChoice::Molecule(molecule.clone()),
+            })
+            .collect();
+
+        options.extend(
+            [
+                (PaletteChoice::Build, self.text("lab.palette.build")),
+                (PaletteChoice::Conditions, self.text("lab.palette.conditions")),
+            ]
+            .into_iter()
+            .filter(|(_, label)| needle.is_empty() || label.to_lowercase().contains(&needle))
+            .map(|(choice, label)| PaletteOption { label, group: actions.clone(), choice }),
+        );
+
+        options.extend(self.palette_listing.items().iter().take(Self::SUBSTANCE_LIMIT).map(|substance| {
+            PaletteOption {
                 label: format!("{} {}", substance.formula, substance.name),
                 group: substances.clone(),
                 choice: PaletteChoice::Substance(substance.clone()),
-            })
-            .collect();
+            }
+        }));
 
         if !needle.is_empty() {
             options.extend(
@@ -238,7 +505,16 @@ impl Lab {
     }
 
     pub(crate) fn next_deadline(&self) -> Option<Instant> {
-        [self.palette_search_due, self.catalog.next_deadline(), self.toasts.next_deadline()].into_iter().flatten().min()
+        [
+            self.palette_search_due,
+            self.catalog.next_deadline(),
+            self.toasts.next_deadline(),
+            self.analysis.next_deadline(),
+            self.builder.catalog.next_deadline(),
+        ]
+        .into_iter()
+        .flatten()
+        .min()
     }
 
     pub(crate) fn tick(&mut self, now: Instant) -> bool {
@@ -251,6 +527,12 @@ impl Lab {
         }
 
         self.catalog.tick(now);
+        changed |= self.analysis.tick(&mut self.engine, now);
+
+        if self.builder.catalog.next_deadline().is_some_and(|due| due <= now) {
+            self.builder.catalog.tick(&mut self.engine, now);
+            changed = true;
+        }
         changed |= self.toasts.expire(now);
         changed |= self.drain_catalog();
 
@@ -270,6 +552,25 @@ impl Lab {
     pub(crate) fn receive(&mut self, reply: CatalogReply) {
         self.catalog.receive(reply);
         self.drain_catalog();
+        self.settle();
+    }
+
+    pub(crate) fn receive_engine(&mut self, reply: EngineReply) {
+        for (topic, answer) in self.engine.receive(reply) {
+            match topic {
+                EngineTopic::Verdicts { .. } | EngineTopic::Focus { .. } => {
+                    self.analysis.receive(topic, answer);
+                }
+                EngineTopic::Prediction { generation } => self.prediction.receive(generation, answer),
+                EngineTopic::SketchDescription { generation } => {
+                    self.builder.analysis.receive(generation, answer, &mut self.engine);
+                }
+                EngineTopic::SketchKey { generation } => {
+                    self.builder.catalog.receive_key(generation, answer, &mut self.catalog);
+                }
+            }
+        }
+
         self.settle();
     }
 
@@ -351,7 +652,11 @@ impl Lab {
                 if self.catalog.failed() {
                     self.catalog.reload();
                 } else {
-                    self.reactions.match_bench(&mut self.catalog, &self.workspace.substance_ids(), true);
+                    self.reactions.match_bench(
+                        &mut self.catalog,
+                        &Self::catalog_ids_of(&self.workspace.substance_ids()),
+                        true,
+                    );
                 }
             }
             LabMessage::AddMissing(reaction_id) => self.add_missing(&reaction_id),
@@ -412,6 +717,135 @@ impl Lab {
                 if let Some(substance_id) = self.selected_id().map(str::to_string) {
                     self.workspace.remove_one(&substance_id);
                 }
+            }
+            LabMessage::CloseConditions => self.close_conditions(),
+            LabMessage::ToggleConditions => {
+                if self.conditions_open {
+                    self.close_conditions();
+                } else {
+                    self.open_conditions();
+                }
+            }
+            LabMessage::SetCelsius(celsius) => {
+                self.conditions.set_kelvin(celsius + LabConditions::KELVIN_AT_ZERO_CELSIUS);
+            }
+            LabMessage::SetPressureStop(stop) => {
+                let index =
+                    (stop.round().max(0.0) as usize).min(ConditionsFormat::PRESSURE_STOPS_ATMOSPHERES.len() - 1);
+
+                self.conditions.set_kilopascals(
+                    ConditionsFormat::PRESSURE_STOPS_ATMOSPHERES[index] * LabConditions::STANDARD_KILOPASCALS,
+                );
+            }
+            LabMessage::ResetConditions => self.conditions = LabConditions::standard(),
+            LabMessage::UseCatalogConditions => self.use_catalog_conditions(),
+            LabMessage::ReactionMenu(action) => self.pick_reaction_menu(action),
+            LabMessage::StudyConditions(reaction_id) => {
+                self.analysis.focused_reaction_id = Some(reaction_id);
+                self.open_conditions();
+            }
+            LabMessage::ApplyFix(fix) => match fix.kind {
+                ConditionsFixKind::Standard => self.conditions = LabConditions::standard(),
+                ConditionsFixKind::Heat | ConditionsFixKind::Cool => self.conditions.set_kelvin(fix.kelvin),
+            },
+            LabMessage::AddOneOf { substance_id, name } => self.add_one_of(substance_id, name),
+            LabMessage::RunReaction(reaction_id) => self.start_run(&reaction_id),
+            LabMessage::TogglePause => self.run.toggle_pause(),
+            LabMessage::RestartRun => self.run.restart(),
+            LabMessage::ReplayRun => self.run.replay(),
+            LabMessage::StopRun => self.run.stop(),
+            LabMessage::StepRun(step) => self.run.step_to(step),
+            LabMessage::Scrub { seconds, phase } => match phase {
+                SlidePhase::Start => {
+                    self.run.begin_scrub();
+                    self.run.seek(seconds);
+                }
+                SlidePhase::Move => self.run.seek(seconds),
+                SlidePhase::End => {
+                    self.run.seek(seconds);
+                    self.run.end_scrub();
+                }
+            },
+            LabMessage::SeekRun(seconds) => self.run.seek(seconds),
+            LabMessage::ScrubHover(fraction) => self.scrub_hover = fraction,
+            LabMessage::OpenBuilder => self.open_builder(),
+            LabMessage::CloseBuilder => self.builder.open = false,
+            LabMessage::ToggleBuilder => {
+                if self.builder.open {
+                    self.builder.open = false;
+                } else {
+                    self.open_builder();
+                }
+            }
+            LabMessage::BuilderAddElement(symbol) => {
+                self.builder.element = symbol.clone();
+                self.builder.editor.add(&symbol);
+            }
+            LabMessage::BuilderBondOrder(order) => self.builder.editor.set_bond_order(order),
+            LabMessage::BuilderToggleConnect => {
+                if self.builder.editor.connecting() {
+                    self.builder.editor.stop_connecting();
+                } else {
+                    self.builder.editor.start_connecting();
+                }
+            }
+            LabMessage::BuilderChargeShift(delta) => {
+                let editor = &self.builder.editor;
+
+                if let Some(atom) = crate::selected_atom_summary::SelectedAtomSummary::of(
+                    editor.selected_atom(),
+                    editor.sketch(),
+                    self.builder.analysis.placed.as_ref(),
+                ) {
+                    self.builder.editor.set_formal_charge(Some(atom.formal_charge + delta));
+                }
+            }
+            LabMessage::BuilderChargeAuto => self.builder.editor.set_formal_charge(None),
+            LabMessage::BuilderDelete => self.builder.editor.remove_selected(),
+            LabMessage::BuilderToggleSingleKeys => {
+                let enabled = !self.builder_single_keys();
+
+                self.settings.builder_keys = Some(if enabled { "on" } else { "off" }.to_string());
+                self.settings.save();
+            }
+            LabMessage::BuilderUndo => self.builder.editor.undo(),
+            LabMessage::BuilderRedo => self.builder.editor.redo(),
+            LabMessage::BuilderNew => self.builder.start_new(),
+            LabMessage::BuilderFillHydrogens => self.builder.fill_hydrogens(),
+            LabMessage::BuilderToggleSymmetry => self.builder.show_symmetry = !self.builder.show_symmetry,
+            LabMessage::BuilderRename(name) => self.builder.rename(name),
+            LabMessage::BuilderSave => {
+                if let Some(outcome) = self.builder.save(&mut self.molecules) {
+                    self.report_saved(outcome.molecule.name, outcome.stored);
+                }
+            }
+            LabMessage::BuilderForget => {
+                if let Some(molecule) = self.builder.forget(&mut self.molecules) {
+                    let text = self.format("lab.builder.forgotten", &[("name", molecule.name.into())]);
+
+                    self.toasts.show(ToastTone::Info, text, None, false);
+                }
+            }
+            LabMessage::BuilderPlace => {
+                if let Some((outcome, substance, detail)) = self.builder.place(&mut self.molecules) {
+                    if let Some(detail) = detail {
+                        self.catalog.remember_detail(detail);
+                    }
+
+                    self.workspace.add(substance);
+
+                    if !outcome.stored {
+                        self.report_saved(outcome.molecule.name, false);
+                    }
+                }
+            }
+            LabMessage::BuilderStepSelection(step) => self.builder.editor.step_selection(step),
+            LabMessage::BuilderLink => self.builder.editor.link(),
+            LabMessage::BuilderEscape => self.builder_escape(),
+            LabMessage::ToggleEnergyDiagram => {
+                self.settings.energy_diagram =
+                    Some(if self.energy_diagram_open() { "closed" } else { "open" }.to_string());
+                self.settings.save();
             }
         }
 
@@ -486,6 +920,19 @@ impl Lab {
                 self.close_palette();
                 self.open_reactions();
             }
+            PaletteChoice::Build => {
+                self.close_palette();
+                self.open_builder();
+            }
+            PaletteChoice::Molecule(molecule) => {
+                self.close_palette();
+                self.builder.open_molecule(&molecule);
+                self.open_builder();
+            }
+            PaletteChoice::Conditions => {
+                self.close_palette();
+                self.open_conditions();
+            }
         }
     }
 
@@ -496,12 +943,14 @@ impl Lab {
 
         self.reactions_open = false;
         self.about_open = false;
+        self.close_conditions();
         self.table_open = true;
     }
 
     fn open_reactions(&mut self) {
         self.table_open = false;
         self.about_open = false;
+        self.close_conditions();
         self.reactions_open = true;
     }
 
@@ -509,16 +958,164 @@ impl Lab {
         self.about_substance_id = Some(substance_id);
         self.reactions_open = false;
         self.table_open = false;
+        self.close_conditions();
         self.about_open = true;
     }
 
+    fn open_conditions(&mut self) {
+        self.reactions_open = false;
+        self.table_open = false;
+        self.about_open = false;
+        self.conditions_open = true;
+    }
+
+    fn close_conditions(&mut self) {
+        self.conditions_open = false;
+        self.reaction_menu = SelectMenu::default();
+    }
+
     fn dismiss(&mut self) {
+        self.run.stop();
+        self.builder.open = false;
         self.requested_selection = None;
         self.reactions_open = false;
         self.table_open = false;
         self.about_open = false;
+        self.close_conditions();
         self.language_menu_open = false;
         self.theme_menu_open = false;
+    }
+
+    fn pick_reaction_menu(&mut self, action: crate::select_action::SelectAction) {
+        let (labels, selected) = self.reaction_menu_labels();
+
+        if let Some(index) = self.reaction_menu.act(action, &labels, selected) {
+            let scored = self.scored_reactions();
+
+            self.analysis.focused_reaction_id = scored.get(index).map(|entry| entry.reaction.id.clone());
+        }
+    }
+
+    fn use_catalog_conditions(&mut self) {
+        let Some(reaction) = self.conditions_reaction() else {
+            return;
+        };
+
+        if let Some(kelvin) = reaction.temperature_kelvin {
+            self.conditions.set_kelvin(kelvin);
+        }
+
+        if let Some(kilopascals) = reaction.pressure_kilopascals {
+            self.conditions.set_kilopascals(kilopascals);
+        }
+    }
+
+    fn add_one_of(&mut self, substance_id: String, name: String) {
+        if let Some(present) = self.workspace.entries().iter().find(|item| item.substance.id == substance_id) {
+            let substance = present.substance.clone();
+
+            self.workspace.add(substance);
+
+            return;
+        }
+
+        self.catalog.ensure_detail(&substance_id);
+        self.adding_pending.push((substance_id, name));
+    }
+
+    fn start_run(&mut self, reaction_id: &str) {
+        let scored = self.scored_reactions();
+        let Some(reaction) = scored.iter().map(|entry| &entry.reaction).find(|reaction| reaction.id == reaction_id)
+        else {
+            return;
+        };
+        let blocked = self.analysis.verdict_of(reaction_id, self.conditions).is_none_or(|verdict| verdict.blocks_run);
+
+        if self.run.active() || blocked || !Readiness::of(reaction, &self.workspace.counts()).runnable {
+            return;
+        }
+
+        let reaction = reaction.clone();
+
+        self.reactions_open = false;
+        self.table_open = false;
+        self.about_open = false;
+        self.close_conditions();
+        self.run.prepare(&reaction, self.conditions, self.reduced_motion);
+
+        for product_id in ReactionOutcome::product_ids_of(&reaction) {
+            self.catalog.ensure_detail(&product_id);
+        }
+    }
+
+    fn settle_run(&mut self) {
+        if self.run.status == RunStatus::Preparing
+            && let Some(reaction) = self.run.reaction.clone()
+        {
+            let product_ids = ReactionOutcome::product_ids_of(&reaction);
+
+            if product_ids.iter().any(|product_id| self.catalog.detail_failed(product_id)) {
+                self.run.fail();
+            } else if let Some(products) = product_ids
+                .iter()
+                .map(|product_id| self.catalog.detail(product_id).map(|detail| detail.summary()))
+                .collect::<Option<Vec<_>>>()
+            {
+                let outcome = ReactionOutcome::of(&reaction, &products);
+                let entries_after = outcome.applied_to(self.workspace.entries());
+                let overrides = self.state_overrides();
+                let script = ReactionScriptBuilder {
+                    entries_before: self.workspace.entries(),
+                    entries_after: &entries_after,
+                    details: self.catalog.details(),
+                    elements: self.catalog.elements(),
+                    ambient_kelvin: self.run.conditions.kelvin,
+                    states_by_substance_id: &overrides,
+                }
+                .build(&reaction, &self.run.timeline);
+
+                self.run.begin(Arc::new(script), outcome);
+            }
+        }
+
+        for event in self.run.take_events() {
+            match event {
+                RunEvent::Started(name) => {
+                    self.announcement = self.format("lab.announce.runStarted", &[("name", name.into())]);
+                }
+                RunEvent::Finished(name) => {
+                    self.announcement = self.format("lab.announce.runFinished", &[("name", name.into())]);
+                }
+                RunEvent::Failed => {
+                    self.toasts.show(
+                        ToastTone::Danger,
+                        self.text("lab.run.failed"),
+                        Some(self.text("lab.run.failedDetail")),
+                        false,
+                    );
+                }
+            }
+        }
+    }
+
+    fn settle_adding(&mut self) {
+        let mut waiting = Vec::new();
+
+        for (substance_id, name) in std::mem::take(&mut self.adding_pending) {
+            if let Some(detail) = self.catalog.detail(&substance_id) {
+                let substance = detail.summary();
+
+                self.workspace.add(substance);
+            } else if self.catalog.detail_failed(&substance_id) {
+                let text = self.format("lab.conditions.equilibrium.addFailed", &[("name", name.into())]);
+
+                self.toasts.show(ToastTone::Danger, text, None, false);
+            } else {
+                waiting.push((substance_id, name));
+            }
+        }
+
+        self.adding_pending = waiting;
     }
 
     fn toggle_selection(&mut self, substance_id: &str) {
@@ -561,7 +1158,7 @@ impl Lab {
         self.settings.save();
         self.palette_listing.restart(&mut self.catalog);
         self.element_listing.restart(&mut self.catalog);
-        self.reactions.match_bench(&mut self.catalog, &self.workspace.substance_ids(), true);
+        self.reactions.match_bench(&mut self.catalog, &Self::catalog_ids_of(&self.workspace.substance_ids()), true);
     }
 
     fn add_missing(&mut self, reaction_id: &str) {
@@ -627,11 +1224,33 @@ impl Lab {
                         self.element_listing.restart(&mut self.catalog);
                     }
                     CatalogEvent::AvailabilityChanged => self.notice_catalog(),
-                    CatalogEvent::ElementsChanged | CatalogEvent::DetailsChanged => {}
+                    CatalogEvent::ElementsChanged => self.load_engine(),
+                    CatalogEvent::ReferenceChanged => {
+                        self.buildable = self.catalog.reference().and_then(Self::buildable_symbols_of);
+                        self.load_engine();
+                    }
+                    CatalogEvent::DetailsChanged => {}
                     CatalogEvent::Answered { topic, body } => self.answered(topic, Ok(body)),
                     CatalogEvent::Unanswered { topic, failure } => self.answered(topic, Err(failure)),
                 }
             }
+        }
+    }
+
+    fn catalog_ids_of(substance_ids: &[String]) -> Vec<String> {
+        substance_ids.iter().filter(|id| !UserMolecules::is_user_molecule_id(id)).cloned().collect()
+    }
+
+    fn buildable_symbols_of(reference: &str) -> Option<Vec<String>> {
+        let value: serde_json::Value = serde_json::from_str(reference).ok()?;
+        let elements = value.get("atomic-geometry")?.get("elements")?.as_array()?;
+
+        elements.iter().map(|element| element.get("symbol")?.as_str().map(str::to_string)).collect()
+    }
+
+    fn load_engine(&mut self) {
+        if let Some(reference) = self.catalog.reference() {
+            self.engine.load(self.catalog.elements(), reference);
         }
     }
 
@@ -656,6 +1275,12 @@ impl Lab {
                 self.reactions.receive(generation, page);
             }
             AnswerTopic::Detail { .. } => {}
+            AnswerTopic::ByStructure { generation } => {
+                self.builder.catalog.receive_by_structure(generation, body, &mut self.catalog);
+            }
+            AnswerTopic::ByFormula { generation } => {
+                self.builder.catalog.receive_by_formula(generation, body, &mut self.catalog);
+            }
         }
     }
 
@@ -679,7 +1304,7 @@ impl Lab {
             self.catalog.ensure_detail(&item.substance.id);
         }
 
-        self.reactions.match_bench(&mut self.catalog, &self.workspace.substance_ids(), false);
+        self.reactions.match_bench(&mut self.catalog, &Self::catalog_ids_of(&self.workspace.substance_ids()), false);
 
         if self.table_open
             && let Some(symbol) = self.table_element.clone()
@@ -693,10 +1318,86 @@ impl Lab {
 
         self.drain_catalog();
         self.settle_stock();
+        self.settle_adding();
+        self.settle_run();
+        self.settle_builder();
+        self.settle_conditions();
         self.announce_bench();
         self.announce_reactions();
         self.refresh_palette_active();
         self.revision += 1;
+    }
+
+    fn settle_builder(&mut self) {
+        let lineage = self.builder.editor.lineage();
+        let sketch = self.builder.editor.sketch().clone();
+
+        self.builder.analysis.follow(&sketch, lineage, &mut self.engine);
+        self.builder.catalog.follow(self.builder.match_query(), Instant::now());
+        self.builder.catalog.settle(&self.catalog);
+
+        if !self.builder.open || self.builder_busy() {
+            return;
+        }
+
+        let Some(status) = self.builder_status() else {
+            return;
+        };
+        let mut parts = vec![crate::builder_hud_view::BuilderHudView::status_text(self, &status)];
+
+        if let Some(found) = &self.builder.catalog.found {
+            parts.push(self.format("lab.builder.catalogMatch", &[("name", found.name.clone().into())]));
+        }
+
+        let message = parts.join(". ");
+
+        if message != self.announced_builder {
+            self.announced_builder = message.clone();
+            self.announcement = message;
+        }
+    }
+
+    fn open_builder(&mut self) {
+        self.run.stop();
+        self.reactions_open = false;
+        self.table_open = false;
+        self.about_open = false;
+        self.close_conditions();
+        self.palette_open = false;
+        self.builder.open = true;
+    }
+
+    fn builder_escape(&mut self) {
+        let editor = &mut self.builder.editor;
+
+        if editor.connecting() {
+            editor.stop_connecting();
+        } else if editor.selection().is_some() {
+            editor.clear_selection();
+        } else {
+            self.builder.open = false;
+        }
+    }
+
+    fn report_saved(&mut self, molecule_name: String, stored: bool) {
+        let (tone, key) = if stored {
+            (ToastTone::Success, "lab.builder.saved")
+        } else {
+            (ToastTone::Warning, "lab.builder.notStored")
+        };
+        let text = self.format(key, &[("name", molecule_name.into())]);
+
+        self.toasts.show(tone, text, None, false);
+    }
+
+    fn settle_conditions(&mut self) {
+        let now = Instant::now();
+        let scored = self.scored_reactions();
+        let focused = if self.conditions_open { self.analysis.focused_reaction(&scored).cloned() } else { None };
+
+        self.analysis.request_verdicts(&scored, self.conditions, now);
+        self.prediction.follow(self.reactions_open, self.workspace.entries(), &mut self.engine);
+        self.analysis.request_focus(focused.as_ref(), &self.workspace.counts(), self.conditions, now);
     }
 
     fn refresh_palette_active(&mut self) {
@@ -711,6 +1412,10 @@ impl Lab {
     fn announce_bench(&mut self) {
         let bench = self.workspace.entries().to_vec();
         let change = BenchChange::between(&self.previous_bench, &bench);
+
+        if bench != self.previous_bench {
+            self.run.bench_changed(&bench);
+        }
 
         self.previous_bench = bench;
 
@@ -731,7 +1436,10 @@ impl Lab {
     }
 
     fn announce_reactions(&mut self) {
-        if self.reactions.is_loading() || self.workspace.is_empty() {
+        if self.reactions.is_loading()
+            || self.workspace.is_empty()
+            || !self.analysis.settled(&self.scored_reactions(), self.conditions)
+        {
             return;
         }
 

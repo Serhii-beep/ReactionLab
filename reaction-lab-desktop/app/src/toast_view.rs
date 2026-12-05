@@ -20,6 +20,8 @@ impl ToastView {
         let colors = &style.colors;
         let toasts = lab.toasts.items().iter().map(|toast| {
             let (tone, icon) = match toast.tone {
+                ToastTone::Info => (colors.info, IconName::Info),
+                ToastTone::Success => (colors.success, IconName::Check),
                 ToastTone::Warning => (colors.warning, IconName::TriangleAlert),
                 ToastTone::Danger => (colors.danger, IconName::CircleAlert),
             };

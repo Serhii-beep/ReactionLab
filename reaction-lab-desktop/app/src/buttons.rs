@@ -55,6 +55,33 @@ impl Buttons {
             .label(label)
     }
 
+    pub(crate) fn toggle_icon(
+        style: &ShellStyle,
+        key: ElementKey,
+        icon: IconName,
+        label: &str,
+        pressed: bool,
+        message: LabMessage,
+    ) -> Element<LabMessage> {
+        let colors = &style.colors;
+        let button = Self::icon(style, key, ControlSize::Small, icon, label, message).toggled(pressed);
+
+        if !pressed {
+            return button;
+        }
+
+        let paint = |fill: Rgba| {
+            Paint::default().background(fill).border(Border::all(1.0, colors.accent)).radius(DesignTokens::RADIUS_SM)
+        };
+
+        button
+            .paint(paint(colors.accent_subtle))
+            .hover(paint(colors.surface_hover))
+            .pressed(paint(colors.surface_active))
+            .color(colors.accent)
+            .hover_color(colors.text_primary)
+    }
+
     pub(crate) fn frame(
         style: &ShellStyle,
         key: ElementKey,

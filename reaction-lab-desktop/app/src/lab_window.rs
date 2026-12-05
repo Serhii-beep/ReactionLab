@@ -8,7 +8,7 @@ use accesskit_winit::Adapter;
 use reaction_lab_render::glam::DVec2;
 use reaction_lab_render::{
     BenchArea, BenchCamera, BenchClick, BenchRenderer, BenchScene, ClickTracker, FixedStep, FrameOutcome, GpuContext,
-    Look, MouseButton, QualityGovernor, SceneSurface, wgpu,
+    Look, MouseButton, QualityGovernor, SceneSurface, ThemeColors, wgpu,
 };
 use reaction_lab_ui::{DesignTokens, Ui, UiBackdrop, UiRect, UiSettings};
 use winit::dpi::{LogicalPosition, LogicalSize, PhysicalPosition, PhysicalSize};
@@ -18,8 +18,16 @@ use winit::keyboard::{Key, ModifiersState, NamedKey};
 use winit::window::{CursorIcon, Theme, Window};
 
 use crate::app_event::AppEvent;
+use crate::bench_bar_view::BenchBarView;
 use crate::bench_units::BenchUnits;
+use crate::builder_hud_view::BuilderHudView;
+use crate::builder_overlay::BuilderOverlay;
+use crate::builder_target::BuilderTarget;
+use crate::charge_badge::ChargeBadge;
+use crate::chem_formula_view::ChemFormulaView;
 use crate::command_bar_view::CommandBarView;
+use crate::conditions_sheet_view::ConditionsSheetView;
+use crate::energy_diagram_view::EnergyDiagramView;
 use crate::frame_clock::FrameClock;
 use crate::frame_stats::FrameStats;
 use crate::hovered_unit::HoveredUnit;
@@ -30,9 +38,12 @@ use crate::lab_message::LabMessage;
 use crate::lab_view::LabView;
 use crate::object_hud_view::ObjectHudView;
 use crate::palette_view::PaletteView;
+use crate::ring_placement::RingPlacement;
+use crate::run_command::RunCommand;
 use crate::scene_request::SceneRequest;
 use crate::shell_colors::ShellColors;
 use crate::shell_style::ShellStyle;
+use crate::sketch_units::SketchUnits;
 use crate::system_clipboard::SystemClipboard;
 use crate::system_settings::SystemSettings;
 use crate::ui_overlay::UiOverlay;
@@ -64,6 +75,8 @@ pub struct LabWindow {
     cursor_icon: CursorIcon,
     ime_allowed: bool,
     units_signature: u64,
+    sketch_signature: u64,
+    bench_covered: Option<f64>,
     unit_substances: Vec<(String, String)>,
     highlight: HashMap<String, f64>,
     shown_revision: u64,
@@ -150,6 +163,8 @@ impl LabWindow {
             cursor_icon: CursorIcon::Default,
             ime_allowed: false,
             units_signature: 0,
+            sketch_signature: 0,
+            bench_covered: None,
             unit_substances: Vec::new(),
             highlight: HashMap::new(),
             shown_revision: u64::MAX,
@@ -183,6 +198,10 @@ impl LabWindow {
         match event {
             AppEvent::Catalog(reply) => {
                 self.lab.receive(reply);
+                self.after_lab_change();
+            }
+            AppEvent::Engine(reply) => {
+                self.lab.receive_engine(reply);
                 self.after_lab_change();
             }
             AppEvent::Access(event) => match event.window_event {
@@ -246,12 +265,22 @@ impl LabWindow {
             self.bench_scene.step(FixedStep::SECONDS);
         }
 
+        let finished = self.bench_scene.director_mut().take_finished();
+        let elapsed_seconds = self.bench_scene.director().elapsed_seconds();
+
+        if self.lab.observe_run(elapsed_seconds, finished) {
+            self.after_lab_change();
+        }
+
+        self.follow_bench_coverage();
+
         let update =
             self.bench_scene.update(delta_seconds, self.fixed_step.remainder_seconds(), &mut self.bench_camera);
         let glow_arrived = self.bench_renderer.run_effects(&self.gpu, &mut self.bench_scene);
         let view_changed = self.refresh_view();
         let ui_animating = self.ui.update(now);
-        let settling = self.shown_frame.is_some_and(|shown| shown != self.lab_frame()) || self.view_outdated();
+        let settling =
+            self.shown_frame.as_ref().is_some_and(|shown| *shown != self.lab_frame()) || self.view_outdated();
 
         self.publish_access();
         self.follow_text_input();
@@ -292,7 +321,7 @@ impl LabWindow {
         let frame = self.lab_frame();
         let style = self.style();
 
-        if Some(frame) == self.shown_frame && Some(style) == self.shown_style && !self.view_outdated() {
+        if self.shown_frame.as_ref() == Some(&frame) && Some(style) == self.shown_style && !self.view_outdated() {
             return false;
         }
 
@@ -318,6 +347,9 @@ impl LabWindow {
             hud: self.hud_placement(),
             language_rect: self.ui.rect_of(CommandBarView::language_key()),
             theme_rect: self.ui.rect_of(CommandBarView::theme_key()),
+            reaction_select_rect: self.ui.rect_of(ConditionsSheetView::select_key()),
+            energy_plot_rect: self.ui.rect_of(EnergyDiagramView::plot_key()),
+            builder_overlay: self.builder_overlay(),
         }
     }
 
@@ -460,9 +492,29 @@ impl LabWindow {
 
     fn sync_scene(&mut self) {
         let animated = !self.settings.reduced_motion;
+
+        for command in self.lab.run.take_commands() {
+            match command {
+                RunCommand::Start(script) => self.bench_scene.begin_run(script, &mut self.bench_camera, animated),
+                RunCommand::Pause => self.bench_scene.director_mut().pause(),
+                RunCommand::Resume => self.bench_scene.director_mut().resume(),
+                RunCommand::Seek(seconds) => self.bench_scene.director_mut().seek(seconds),
+                RunCommand::Stop => self.bench_scene.end_run(),
+            }
+        }
+
+        if self.lab.builder_active() {
+            self.sync_sketch(animated);
+        } else {
+            self.sketch_signature = 0;
+            self.bench_scene.set_symmetry_guides(None);
+        }
+
         let signature = self.units_signature();
 
-        if signature != self.units_signature {
+        if self.lab.run_active() || self.lab.builder_active() {
+            self.units_signature = 0;
+        } else if signature != self.units_signature {
             self.units_signature = signature;
 
             let units = self.bench_units.build(
@@ -481,6 +533,8 @@ impl LabWindow {
             self.lab.hover(hovered);
         }
 
+        self.bench_scene.set_ambient(self.lab.bench_ambient());
+
         let levels = self.highlight_levels();
 
         if levels != self.highlight {
@@ -498,6 +552,135 @@ impl LabWindow {
         }
     }
 
+    fn sync_sketch(&mut self, animated: bool) {
+        let placed = self.lab.builder.analysis.placed.clone();
+        let open_valence_color =
+            if self.dark { ThemeColors::DARK.text_tertiary } else { ThemeColors::LIGHT.text_tertiary };
+        let mut hasher = DefaultHasher::new();
+
+        self.dark.hash(&mut hasher);
+
+        if let Some(placed) = &placed {
+            placed.sketch.hash(&mut hasher);
+
+            for position in placed.positions.iter().chain(&placed.open_valence_positions) {
+                position.to_array().map(f64::to_bits).hash(&mut hasher);
+            }
+        }
+
+        let signature = hasher.finish().max(1);
+
+        if signature != self.sketch_signature {
+            self.sketch_signature = signature;
+
+            let units: Vec<_> = placed
+                .as_ref()
+                .and_then(|placed| SketchUnits::unit_of(placed, self.lab.catalog.elements(), open_valence_color))
+                .into_iter()
+                .collect();
+
+            self.bench_scene.set_units(&units, &mut self.bench_camera, animated);
+        }
+
+        let guides = placed
+            .as_ref()
+            .filter(|_| self.lab.builder.show_symmetry && self.lab.builder.complete())
+            .and_then(|placed| {
+                let first = self.bench_scene.atom_position(SketchUnits::UNIT_ID, 0)?;
+
+                SketchUnits::guides_of(placed, first)
+            });
+
+        self.bench_scene.set_symmetry_guides(guides);
+    }
+
+    fn builder_target_at(&self, cursor: DVec2) -> Option<BuilderTarget> {
+        const BOND_REACH: f64 = 0.18;
+
+        let placed = self.lab.builder.analysis.placed.as_ref()?;
+        let point = self.bench_point(cursor);
+
+        if let Some(pick) = self.bench_scene.pick_atom(&self.bench_camera, point) {
+            return SketchUnits::atom_target(placed, &pick);
+        }
+
+        self.bench_scene
+            .pick_bond(&self.bench_camera, point, BOND_REACH)
+            .and_then(|pick| SketchUnits::bond_target(placed, &pick))
+    }
+
+    fn builder_overlay(&self) -> Option<BuilderOverlay> {
+        const BOND_ANCHOR_RADIUS: f64 = 0.22;
+        const RING_GAP: f64 = 4.0;
+
+        if !self.lab.builder_active() {
+            return None;
+        }
+
+        let placed = self.lab.builder.analysis.placed.as_ref()?;
+        let editor = &self.lab.builder.editor;
+        let sketch = editor.sketch();
+        let ring_of = |target: BuilderTarget| {
+            let anchor = match target {
+                BuilderTarget::Bond(from_key, to_key) => self.bench_scene.bond_anchor(
+                    SketchUnits::UNIT_ID,
+                    (placed.sketch.index_of_key(from_key)?, placed.sketch.index_of_key(to_key)?),
+                    BOND_ANCHOR_RADIUS,
+                    &self.bench_camera,
+                ),
+                _ => self.bench_scene.atom_anchor(
+                    SketchUnits::UNIT_ID,
+                    SketchUnits::atom_index_of(placed, target)?,
+                    &self.bench_camera,
+                ),
+            }
+            .filter(|anchor| anchor.on_screen && anchor.viewport_height > 0.0)?;
+            let diameter = (2.0 * (anchor.radius_pixels + RING_GAP)).round();
+
+            Some(RingPlacement {
+                left: (anchor.center_x - diameter / 2.0).round() as f32,
+                top: (anchor.center_y - diameter / 2.0).round() as f32,
+                diameter: diameter as f32,
+            })
+        };
+        let keyed = |selection: Option<crate::sketch_selection::SketchSelection>| {
+            crate::keyed_selection::KeyedSelection::of(selection, sketch).map(|keyed| match keyed {
+                crate::keyed_selection::KeyedSelection::Atom(key) => BuilderTarget::Atom(key),
+                crate::keyed_selection::KeyedSelection::Bond(from, to) => BuilderTarget::Bond(from, to),
+            })
+        };
+        let charges = placed
+            .description
+            .atoms
+            .iter()
+            .enumerate()
+            .filter_map(|(index, atom)| {
+                let text = ChemFormulaView::charge_text(atom.formal_charge)?;
+                let anchor = self
+                    .bench_scene
+                    .atom_anchor(SketchUnits::UNIT_ID, index, &self.bench_camera)
+                    .filter(|anchor| anchor.on_screen)?;
+
+                Some(ChargeBadge {
+                    text,
+                    inferred: atom.formal_charge_inferred,
+                    left: (anchor.center_x + anchor.radius_pixels * 0.7).round() as f32,
+                    top: (anchor.center_y - anchor.radius_pixels * 1.3).round() as f32,
+                })
+            })
+            .collect();
+
+        Some(BuilderOverlay {
+            selection: keyed(editor.selection()).and_then(ring_of),
+            anchor: editor
+                .connecting_from()
+                .and_then(|atom| keyed(Some(crate::sketch_selection::SketchSelection::Atom(atom))))
+                .and_then(ring_of),
+            hover: self.lab.builder_hovered.and_then(ring_of),
+            charges,
+        })
+    }
+
     fn units_signature(&self) -> u64 {
         let mut hasher = DefaultHasher::new();
 
@@ -508,6 +691,7 @@ impl LabWindow {
         }
 
         self.lab.catalog.elements().len().hash(&mut hasher);
+        self.lab.run_active().hash(&mut hasher);
 
         hasher.finish()
     }
@@ -540,7 +724,42 @@ impl LabWindow {
         }
     }
 
+    fn follow_bench_coverage(&mut self) {
+        let panel = if self.lab.builder_active() {
+            BuilderHudView::panel_key()
+        } else if self.lab.run_active() {
+            BenchBarView::panel_key()
+        } else {
+            self.bench_covered = None;
+
+            return;
+        };
+        let Some(bar) = self.ui.rect_of(panel) else {
+            return;
+        };
+        let viewport_bottom = f64::from(self.logical_size().1);
+        let covered = (viewport_bottom - f64::from(bar.top)).max(0.0);
+
+        if self.bench_covered == Some(covered) {
+            return;
+        }
+
+        let animated = !self.settings.reduced_motion;
+
+        self.bench_covered = Some(covered);
+        self.bench_scene.cover_bench(covered, animated, &mut self.bench_camera);
+
+        if self.lab.builder_active() {
+            self.bench_scene.frame(&mut self.bench_camera, animated);
+        } else if !animated {
+            self.bench_scene.frame(&mut self.bench_camera, false);
+        }
+
+        self.window.request_redraw();
+    }
+
     fn apply_settings(&mut self) {
+        self.lab.set_reduced_motion(self.settings.reduced_motion);
         self.ui.set_settings(UiSettings {
             reduced_motion: self.settings.reduced_motion,
             wheel_lines: self.settings.wheel_lines,
@@ -598,11 +817,19 @@ impl LabWindow {
 
         self.bench_camera.move_cursor(bench_cursor);
 
-        let hovered = if consumed || !self.over_bench(cursor) { None } else { self.pick(cursor) };
+        if self.lab.builder_active() {
+            let target = if consumed || !self.over_bench(cursor) { None } else { self.builder_target_at(cursor) };
 
-        if self.lab.hover(hovered) {
-            self.sync_scene();
-            self.request_frame();
+            if self.lab.builder_hover(target) {
+                self.request_frame();
+            }
+        } else {
+            let hovered = if consumed || !self.over_bench(cursor) { None } else { self.pick(cursor) };
+
+            if self.lab.hover(hovered) {
+                self.sync_scene();
+                self.request_frame();
+            }
         }
 
         self.update_cursor_icon();
@@ -667,6 +894,21 @@ impl LabWindow {
     }
 
     fn click_bench(&mut self, click: BenchClick, cursor: DVec2) {
+        if self.lab.builder_active() {
+            match click {
+                BenchClick::Single => {
+                    let target = self.builder_target_at(cursor);
+
+                    self.lab.builder_click(target, self.modifiers.shift_key());
+                }
+                BenchClick::Double => self.bench_scene.frame(&mut self.bench_camera, !self.settings.reduced_motion),
+            }
+
+            self.after_lab_change();
+
+            return;
+        }
+
         let picked = self.pick(cursor);
 
         match click {
@@ -705,11 +947,15 @@ impl LabWindow {
         let shift = self.modifiers.shift_key();
         let plain = !command && !shift && !self.modifiers.alt_key();
         let typing = self.ui.wants_text_input();
+        let builder_message = (!typing && self.lab.builder_active())
+            .then(|| self.builder_key(&key_event.logical_key, command, shift, plain))
+            .flatten();
         let message = match &key_event.logical_key {
             Key::Character(character) if command && character.eq_ignore_ascii_case("k") => {
                 Some(LabMessage::OpenPalette)
             }
             _ if typing => None,
+            _ if builder_message.is_some() => builder_message,
             Key::Character(character) if command && character.eq_ignore_ascii_case("z") => {
                 Some(if shift { LabMessage::Redo } else { LabMessage::Undo })
             }
@@ -719,11 +965,40 @@ impl LabWindow {
             Key::Named(NamedKey::Delete | NamedKey::Backspace) if plain => Some(LabMessage::RemoveSelected),
             Key::Named(NamedKey::Escape) if plain => Some(LabMessage::Dismiss),
             Key::Named(NamedKey::Home) if plain => Some(LabMessage::FitView),
+            Key::Named(NamedKey::Space) if plain && self.lab.run_active() => Some(LabMessage::TogglePause),
             _ => None,
         };
 
         if let Some(message) = message {
             self.apply(vec![message]);
+        }
+    }
+
+    fn builder_key(&self, key: &Key, command: bool, shift: bool, plain: bool) -> Option<LabMessage> {
+        let single_keys = plain && self.lab.builder_single_keys();
+
+        match key {
+            Key::Character(character) if command && character.eq_ignore_ascii_case("z") => {
+                Some(if shift { LabMessage::BuilderRedo } else { LabMessage::BuilderUndo })
+            }
+            Key::Character(character) if command && !shift && character.eq_ignore_ascii_case("y") => {
+                Some(LabMessage::BuilderRedo)
+            }
+            Key::Named(NamedKey::Delete | NamedKey::Backspace) if plain => Some(LabMessage::BuilderDelete),
+            Key::Named(NamedKey::Escape) if plain => Some(LabMessage::BuilderEscape),
+            Key::Character(character) if single_keys => match character.to_lowercase().as_str() {
+                "[" => Some(LabMessage::BuilderStepSelection(-1)),
+                "]" => Some(LabMessage::BuilderStepSelection(1)),
+                "l" => Some(LabMessage::BuilderLink),
+                "1" => Some(LabMessage::BuilderBondOrder(1)),
+                "2" => Some(LabMessage::BuilderBondOrder(2)),
+                "3" => Some(LabMessage::BuilderBondOrder(3)),
+                letter @ ("h" | "b" | "c" | "n" | "o" | "f" | "p" | "s" | "i") => {
+                    Some(LabMessage::BuilderAddElement(letter.to_uppercase()))
+                }
+                _ => None,
+            },
+            _ => None,
         }
     }
 
@@ -749,7 +1024,11 @@ impl LabWindow {
         let icon = match self.cursor {
             Some(_) if self.bench_camera.is_dragging() || self.clicks.is_pressed() => CursorIcon::Grabbing,
             Some(cursor) if self.ui.covers(cursor.x as f32, cursor.y as f32) => self.ui.cursor().unwrap_or_default(),
-            Some(cursor) if self.over_bench(cursor) && self.lab.hovered.is_some() => CursorIcon::Pointer,
+            Some(cursor)
+                if self.over_bench(cursor) && (self.lab.hovered.is_some() || self.lab.builder_hovered.is_some()) =>
+            {
+                CursorIcon::Pointer
+            }
             Some(cursor) if self.over_bench(cursor) => CursorIcon::Grab,
             _ => CursorIcon::Default,
         };

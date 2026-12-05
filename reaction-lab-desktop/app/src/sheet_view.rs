@@ -30,14 +30,10 @@ impl SheetView {
                 )
                 .single_line(),
             ))
-            .child(Buttons::icon(
-                style,
-                key.child("close"),
-                ControlSize::Small,
-                IconName::X,
-                close_label,
-                close.clone(),
-            ));
+            .child(
+                Buttons::icon(style, key.child("close"), ControlSize::Small, IconName::X, close_label, close.clone())
+                    .autofocus(),
+            );
         let panel = Element::container()
             .key(key)
             .column()

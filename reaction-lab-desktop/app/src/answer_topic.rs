@@ -5,4 +5,6 @@ pub(crate) enum AnswerTopic {
     Substances { listing: ListingKind, generation: u64 },
     Detail { substance_id: String },
     Reactions { generation: u64 },
+    ByStructure { generation: u64 },
+    ByFormula { generation: u64 },
 }

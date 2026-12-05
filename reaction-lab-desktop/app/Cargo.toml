@@ -13,12 +13,14 @@ icu_locale_core = "2"
 icu_normalizer = "2"
 icu_plurals = "2.4"
 pollster = "1"
+reaction-lab-chemistry = { version = "0.1.0", path = "../chemistry" }
 reaction-lab-render = { version = "0.1.0", path = "../render" }
 reaction-lab-ui = { version = "0.1.0", path = "../ui" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sys-locale = "0.3"
 ureq = { version = "3", default-features = false, features = ["native-tls-no-default", "gzip", "brotli"] }
+uuid = { version = "1.29.3", features = ["v4"] }
 winit = "0.30"
 
 [target.'cfg(windows)'.dependencies]

@@ -1,7 +1,7 @@
 use reaction_lab_ui::accesskit::Role;
 use reaction_lab_ui::taffy::{AlignSelf, JustifyContent};
 use reaction_lab_ui::{
-    Border, BoxShadow, DesignTokens, Element, ElementKey, IconMark, IconName, Paint, Rgba, TextBlock,
+    Border, BoxShadow, DesignTokens, Element, ElementKey, IconMark, IconName, Paint, Rgba, TextBlock, UiRect,
 };
 use winit::window::CursorIcon;
 
@@ -10,6 +10,8 @@ use crate::chem_formula_view::ChemFormulaView;
 use crate::control_size::ControlSize;
 use crate::lab::Lab;
 use crate::lab_message::LabMessage;
+use crate::lab_states::LabStates;
+use crate::run_transport_view::RunTransportView;
 use crate::shell_style::ShellStyle;
 use crate::workspace_item::WorkspaceItem;
 
@@ -20,13 +22,30 @@ impl BenchBarView {
         ElementKey::named("bench-bar")
     }
 
+    pub(crate) fn panel_key() -> ElementKey {
+        Self::key().child("panel")
+    }
+
     pub(crate) fn chip_key(substance_id: &str) -> ElementKey {
         Self::key().child("chip").child(substance_id)
     }
 
-    pub(crate) fn build(style: &ShellStyle, lab: &Lab, inset_right: f32) -> Element<LabMessage> {
-        let colors = &style.colors;
+    pub(crate) fn build(
+        style: &ShellStyle,
+        lab: &Lab,
+        inset_right: f32,
+        energy_plot: Option<UiRect>,
+    ) -> Element<LabMessage> {
         let key = Self::key();
+
+        if lab.run_active() {
+            return Self::placed(
+                style,
+                inset_right,
+                Self::panel(style).child(RunTransportView::build(style, lab, energy_plot)),
+            );
+        }
+
         let group = Element::container()
             .row()
             .center_items()
@@ -78,8 +97,23 @@ impl BenchBarView {
             .clip()
             .role(Role::List)
             .children(lab.workspace.entries().iter().map(|item| Self::item(style, lab, item)));
-        let bench = Element::container()
-            .key(key.child("panel"))
+        let bench = Self::panel(style)
+            .role(Role::Toolbar)
+            .label(lab.text("lab.bench.peek").split(',').next().unwrap_or_default().to_string())
+            .child(group)
+            .child(Self::separator(style))
+            .child(items)
+            .child(Self::separator(style))
+            .child(Self::peek(style, lab));
+
+        Self::placed(style, inset_right, bench)
+    }
+
+    fn panel(style: &ShellStyle) -> Element<LabMessage> {
+        let colors = &style.colors;
+
+        Element::container()
+            .key(Self::panel_key())
             .row()
             .center_items()
             .gap(DesignTokens::SPACE_3)
@@ -95,14 +129,9 @@ impl BenchBarView {
                     .glass(),
             )
             .color(colors.text_primary)
-            .role(Role::Toolbar)
-            .label(lab.text("lab.bench.peek").split(',').next().unwrap_or_default().to_string())
-            .child(group)
-            .child(Self::separator(style))
-            .child(items)
-            .child(Self::separator(style))
-            .child(Self::peek(style, lab));
+    }
 
+    fn placed(style: &ShellStyle, inset_right: f32, panel: Element<LabMessage>) -> Element<LabMessage> {
         Element::container()
             .absolute()
             .inset(None, Some(inset_right), Some(DesignTokens::SPACE_4), Some(0.0))
@@ -110,7 +139,7 @@ impl BenchBarView {
             .justify(JustifyContent::CENTER)
             .padding_axes(0.0, DesignTokens::SPACE_4)
             .transition(style.quick())
-            .child(bench)
+            .child(panel)
     }
 
     fn separator(style: &ShellStyle) -> Element<LabMessage> {
@@ -157,7 +186,7 @@ impl BenchBarView {
                 style,
                 &substance.formula,
                 0,
-                substance.state_at_room_temperature,
+                LabStates::shown_state(substance, &lab.state_overrides()),
                 style.sans(DesignTokens::TEXT_SM, 1.25),
             ))
             .child(Element::text(

@@ -1,3 +1,4 @@
+use crate::drawing_draw::DrawingDraw;
 use crate::icon_instance::IconInstance;
 use crate::rect_instance::RectInstance;
 use crate::shadow_instance::ShadowInstance;
@@ -7,6 +8,7 @@ pub(crate) struct DrawList {
     pub(crate) shadows: Vec<Vec<ShadowInstance>>,
     pub(crate) rects: Vec<Vec<RectInstance>>,
     pub(crate) icons: Vec<Vec<IconInstance>>,
+    pub(crate) drawings: Vec<Vec<DrawingDraw>>,
     pub(crate) glass: bool,
 }
 
@@ -16,6 +18,7 @@ impl DrawList {
             self.shadows.push(Vec::new());
             self.rects.push(Vec::new());
             self.icons.push(Vec::new());
+            self.drawings.push(Vec::new());
         }
     }
 }

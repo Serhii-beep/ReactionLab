@@ -17,6 +17,7 @@ use crate::element_summary::ElementSummary;
 use crate::language::Language;
 use crate::pending_fetch::PendingFetch;
 use crate::substance_detail::SubstanceDetail;
+use crate::user_molecules::UserMolecules;
 
 pub(crate) struct Catalog {
     client: CatalogClient,
@@ -30,6 +31,8 @@ pub(crate) struct Catalog {
     awaiting_manifest: Vec<AnswerFetch>,
     elements: Vec<ElementSummary>,
     elements_document: Option<String>,
+    reference: Option<String>,
+    reference_loading: bool,
     details: HashMap<String, SubstanceDetail>,
     detail_failures: HashSet<String>,
     detail_pending: HashSet<String>,
@@ -53,6 +56,8 @@ impl Catalog {
             awaiting_manifest: Vec::new(),
             elements: Vec::new(),
             elements_document: None,
+            reference: None,
+            reference_loading: false,
             details: HashMap::new(),
             detail_failures: HashSet::new(),
             detail_pending: HashSet::new(),
@@ -83,6 +88,10 @@ impl Catalog {
 
     pub(crate) fn elements(&self) -> &[ElementSummary] {
         &self.elements
+    }
+
+    pub(crate) fn reference(&self) -> Option<&str> {
+        self.reference.as_deref()
     }
 
     pub(crate) fn element(&self, symbol: &str) -> Option<&ElementSummary> {
@@ -116,8 +125,15 @@ impl Catalog {
         self.send_answer(AnswerFetch { topic, path, release: None, after_not_found: false });
     }
 
+    pub(crate) fn remember_detail(&mut self, detail: SubstanceDetail) {
+        self.detail_failures.remove(&detail.id);
+        self.details.insert(detail.id.clone(), detail);
+        self.events.push(CatalogEvent::DetailsChanged);
+    }
+
     pub(crate) fn ensure_detail(&mut self, substance_id: &str) {
-        if self.details.contains_key(substance_id)
+        if UserMolecules::is_user_molecule_id(substance_id)
+            || self.details.contains_key(substance_id)
             || self.detail_failures.contains(substance_id)
             || self.detail_pending.contains(substance_id)
         {
@@ -154,6 +170,7 @@ impl Catalog {
         match self.pending.remove(&reply.ticket) {
             Some(PendingFetch::Manifest) => self.receive_manifest(reply.outcome),
             Some(PendingFetch::Elements { document }) => self.receive_elements(&document, reply.outcome),
+            Some(PendingFetch::Reference { document }) => self.receive_reference(&document, reply.outcome),
             Some(PendingFetch::Answer(fetch)) => self.receive_answer(fetch, reply.outcome),
             None => {}
         }
@@ -223,6 +240,7 @@ impl Catalog {
         }
 
         self.load_elements();
+        self.load_reference();
         self.flush_awaiting();
     }
 
@@ -279,6 +297,34 @@ impl Catalog {
             self.elements = elements;
             self.elements_document = Some(document.to_string());
             self.events.push(CatalogEvent::ElementsChanged);
+        }
+    }
+
+    fn load_reference(&mut self) {
+        if self.reference.is_some() || self.reference_loading {
+            return;
+        }
+
+        let Some(document) = self.manifest.as_ref().map(|manifest| manifest.documents.reference.clone()) else {
+            return;
+        };
+        let ticket = self.client.document(&document);
+
+        self.reference_loading = true;
+        self.pending.insert(ticket, PendingFetch::Reference { document });
+    }
+
+    fn receive_reference(&mut self, document: &str, outcome: CatalogOutcome) {
+        self.reference_loading = false;
+
+        let wanted = self.manifest.as_ref().map(|manifest| manifest.documents.reference.as_str());
+
+        if let CatalogOutcome::Answered { body, .. } = outcome
+            && wanted == Some(document)
+            && serde_json::from_str::<serde::de::IgnoredAny>(&body).is_ok()
+        {
+            self.reference = Some(body);
+            self.events.push(CatalogEvent::ReferenceChanged);
         }
     }
 

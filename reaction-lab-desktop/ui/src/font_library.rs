@@ -13,6 +13,8 @@ impl Default for FontLibrary {
             database.load_font_data(font.to_vec());
         }
 
+        database.load_system_fonts();
+
         database.set_sans_serif_family(Self::SANS_FAMILY);
         database.set_monospace_family(Self::MONO_FAMILY);
 

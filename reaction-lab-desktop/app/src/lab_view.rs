@@ -3,9 +3,12 @@ use reaction_lab_ui::{DesignTokens, Element, ElementKey, IconName, LiveRegion, P
 
 use crate::about_sheet_view::AboutSheetView;
 use crate::bench_bar_view::BenchBarView;
+use crate::builder_hud_view::BuilderHudView;
+use crate::builder_overlay_view::BuilderOverlayView;
 use crate::button_variant::ButtonVariant;
 use crate::buttons::Buttons;
 use crate::command_bar_view::CommandBarView;
+use crate::conditions_sheet_view::ConditionsSheetView;
 use crate::control_size::ControlSize;
 use crate::empty_state_view::EmptyStateView;
 use crate::lab::Lab;
@@ -16,6 +19,8 @@ use crate::object_hud_view::ObjectHudView;
 use crate::palette_view::PaletteView;
 use crate::periodic_table_view::PeriodicTableView;
 use crate::reactions_sheet_view::ReactionsSheetView;
+use crate::select_popup::SelectPopup;
+use crate::select_view::SelectView;
 use crate::shell_style::ShellStyle;
 use crate::toast_view::ToastView;
 
@@ -47,8 +52,17 @@ impl LabView {
         }
 
         let colors = &style.colors;
-        let inset_right = if lab.about_open { DesignTokens::SHEET_INLINE_SIZE.min(frame.width) } else { 0.0 };
-        let viewport = if lab.workspace.is_empty() {
+        let inset_right =
+            if lab.about_open || lab.conditions_open { DesignTokens::SHEET_INLINE_SIZE.min(frame.width) } else { 0.0 };
+        let viewport = if lab.builder_active() {
+            Element::container()
+                .key(Self::key())
+                .grow(1.0)
+                .min_height_zero()
+                .role(Role::Main)
+                .maybe(frame.builder_overlay.as_ref().map(|overlay| BuilderOverlayView::build(style, overlay)))
+                .child(BuilderHudView::build(style, lab, inset_right))
+        } else if lab.workspace.is_empty() {
             Element::container()
                 .key(Self::key())
                 .column()
@@ -61,15 +75,26 @@ impl LabView {
                     false,
                     &lab.text("lab.empty.heading"),
                     Some(&lab.text("lab.empty.description")),
-                    vec![Buttons::text(
-                        style,
-                        Self::key().child("search"),
-                        ButtonVariant::Primary,
-                        ControlSize::Medium,
-                        &lab.text("lab.empty.search"),
-                        None,
-                        LabMessage::OpenPalette,
-                    )],
+                    vec![
+                        Buttons::text(
+                            style,
+                            Self::key().child("search"),
+                            ButtonVariant::Primary,
+                            ControlSize::Medium,
+                            &lab.text("lab.empty.search"),
+                            None,
+                            LabMessage::OpenPalette,
+                        ),
+                        Buttons::text(
+                            style,
+                            Self::key().child("build"),
+                            ButtonVariant::Secondary,
+                            ControlSize::Medium,
+                            &lab.text("lab.empty.build"),
+                            Some(IconName::Hexagon),
+                            LabMessage::OpenBuilder,
+                        ),
+                    ],
                 )))
                 .child(Element::container().grow(1.0).center_items().centered().child(Buttons::text(
                     style,
@@ -87,7 +112,7 @@ impl LabView {
                 .min_height_zero()
                 .role(Role::Main)
                 .maybe(frame.hud.and_then(|placement| ObjectHudView::build(style, lab, placement)))
-                .child(BenchBarView::build(style, lab, inset_right))
+                .child(BenchBarView::build(style, lab, inset_right, frame.energy_plot_rect))
         };
         let sheet = if lab.about_open {
             Some(AboutSheetView::build(style, lab))
@@ -95,9 +120,30 @@ impl LabView {
             Some(PeriodicTableView::build(style, lab, frame.width < Self::PORTRAIT_WIDTH))
         } else if lab.reactions_open {
             Some(ReactionsSheetView::build(style, lab, frame.height))
+        } else if lab.conditions_open {
+            Some(ConditionsSheetView::build(style, lab))
         } else {
             None
         };
+        let reaction_menu =
+            frame.reaction_select_rect.filter(|_| lab.conditions_open && lab.reaction_menu.open).map(|trigger| {
+                let (labels, selected) = lab.reaction_menu_labels();
+
+                SelectView::popup(
+                    style,
+                    SelectPopup {
+                        key: ConditionsSheetView::select_key(),
+                        label: lab.text("lab.conditions.reaction"),
+                        labels,
+                        selected,
+                        trigger,
+                        window: (frame.width, frame.height),
+                    },
+                    &lab.reaction_menu,
+                    LabMessage::ReactionMenu,
+                )
+                .layer()
+            });
 
         Element::container()
             .key(ElementKey::named("root"))
@@ -107,6 +153,7 @@ impl LabView {
             .child(CommandBarView::build(style, lab))
             .child(viewport)
             .maybe(sheet.map(|sheet| sheet.layer()))
+            .maybe(reaction_menu)
             .maybe(lab.palette_open.then(|| PaletteView::build(style, lab, frame.height).layer()))
             .maybe(MenusView::build(style, lab, frame.language_rect, frame.theme_rect, frame.width).map(Element::layer))
             .maybe(ToastView::build(style, lab, frame.width).map(Element::layer))

@@ -14,12 +14,15 @@ use crate::behavior::Behavior;
 use crate::border::Border;
 use crate::box_shadow::BoxShadow;
 use crate::content::Content;
+use crate::drawing::Drawing;
 use crate::element_key::ElementKey;
 use crate::icon_mark::IconMark;
 use crate::key_press::KeyPress;
 use crate::live_region::LiveRegion;
+use crate::numeric_value::NumericValue;
 use crate::paint::Paint;
 use crate::rgba::Rgba;
+use crate::slide_phase::SlidePhase;
 use crate::text_block::TextBlock;
 use crate::text_field::TextField;
 use crate::transition::Transition;
@@ -43,6 +46,9 @@ pub struct Element<Message> {
     pub(crate) layer: bool,
     pub(crate) hidden: bool,
     pub(crate) clips: bool,
+    pub(crate) shift_share: (f32, f32),
+    pub(crate) focus_from_parent: bool,
+    pub(crate) scroll_gutter: f32,
 }
 
 impl<Message> Element<Message> {
@@ -65,6 +71,9 @@ impl<Message> Element<Message> {
             layer: false,
             hidden: false,
             clips: false,
+            shift_share: (0.0, 0.0),
+            focus_from_parent: false,
+            scroll_gutter: 0.0,
         }
     }
 
@@ -80,6 +89,10 @@ impl<Message> Element<Message> {
         element.access.hidden = true;
 
         element
+    }
+
+    pub fn drawing(drawing: Drawing) -> Self {
+        Self { content: Content::Drawing(drawing), ..Self::container() }
     }
 
     pub fn field(field: TextField<Message>) -> Self {
@@ -359,6 +372,38 @@ impl<Message> Element<Message> {
         self
     }
 
+    pub fn inset_percent(
+        mut self,
+        top: Option<f32>,
+        right: Option<f32>,
+        bottom: Option<f32>,
+        left: Option<f32>,
+    ) -> Self {
+        let side = |share: Option<f32>| share.map_or(LengthPercentageAuto::auto(), LengthPercentageAuto::percent);
+
+        self.style.inset = Rect { top: side(top), right: side(right), bottom: side(bottom), left: side(left) };
+
+        self
+    }
+
+    pub fn left_percent(mut self, share: f32) -> Self {
+        self.style.inset.left = LengthPercentageAuto::percent(share);
+
+        self
+    }
+
+    pub fn top_percent(mut self, share: f32) -> Self {
+        self.style.inset.top = LengthPercentageAuto::percent(share);
+
+        self
+    }
+
+    pub fn shift_by_own_size(mut self, horizontal_share: f32, vertical_share: f32) -> Self {
+        self.shift_share = (horizontal_share, vertical_share);
+
+        self
+    }
+
     pub fn cover(self) -> Self {
         self.absolute().inset(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
     }
@@ -470,6 +515,13 @@ impl<Message> Element<Message> {
         self
     }
 
+    pub fn parent_focus_ring(mut self, paint: Paint) -> Self {
+        self.focus_paint = Some(paint);
+        self.focus_from_parent = true;
+
+        self
+    }
+
     pub fn focus_ring(mut self, paint: Paint) -> Self {
         self.focus_paint = Some(paint);
 
@@ -519,6 +571,12 @@ impl<Message> Element<Message> {
         self
     }
 
+    pub fn scroll_gutter(mut self, width: f32) -> Self {
+        self.scroll_gutter = width;
+
+        self
+    }
+
     pub fn scroll_vertically(mut self) -> Self {
         self.clips = true;
         self.behavior.scrolls = true;
@@ -543,6 +601,25 @@ impl<Message> Element<Message> {
 
     pub fn on_key(mut self, handler: impl Fn(&KeyPress) -> Option<Message> + 'static) -> Self {
         self.behavior.on_key = Some(Rc::new(handler));
+
+        self
+    }
+
+    pub fn on_slide(mut self, inset: f32, handler: impl Fn(f32, SlidePhase) -> Message + 'static) -> Self {
+        self.behavior.on_slide = Some(Rc::new(handler));
+        self.behavior.slide_inset = inset;
+
+        self
+    }
+
+    pub fn on_track(mut self, handler: impl Fn(Option<f32>) -> Message + 'static) -> Self {
+        self.behavior.on_track = Some(Rc::new(handler));
+
+        self
+    }
+
+    pub fn numeric(mut self, value: f64, minimum: f64, maximum: f64, step: f64) -> Self {
+        self.access.numeric = Some(NumericValue { value, minimum, maximum, step });
 
         self
     }

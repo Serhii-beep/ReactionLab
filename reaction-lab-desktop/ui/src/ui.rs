@@ -3,7 +3,7 @@ use std::time::Instant;
 
 use accesskit::{Action, ActionData, ActionRequest, TreeUpdate};
 use winit::event::{ElementState, Ime, KeyEvent, MouseButton, MouseScrollDelta, WindowEvent};
-use winit::keyboard::{Key, NamedKey};
+use winit::keyboard::{Key, ModifiersState, NamedKey};
 use winit::window::CursorIcon;
 
 use crate::access_tree_builder::AccessTreeBuilder;
@@ -28,6 +28,7 @@ use crate::paint_animation::PaintAnimation;
 use crate::pointer_drag::PointerDrag;
 use crate::rgba::Rgba;
 use crate::scrollbar_geometry::ScrollbarGeometry;
+use crate::slide_phase::SlidePhase;
 use crate::text_cache::TextCache;
 use crate::text_layouter::TextLayouter;
 use crate::text_masks::TextMasks;
@@ -53,6 +54,7 @@ pub struct Ui<Message> {
     animations: HashMap<ElementKey, PaintAnimation>,
     seen: HashSet<ElementKey>,
     autofocused: HashSet<ElementKey>,
+    overflowing: HashSet<ElementKey>,
     interaction: InteractionState,
     clipboard: Option<Box<dyn UiClipboard>>,
     pending_scroll: Option<ElementKey>,
@@ -81,6 +83,7 @@ impl<Message: Clone> Ui<Message> {
             animations: HashMap::new(),
             seen: HashSet::new(),
             autofocused: HashSet::new(),
+            overflowing: HashSet::new(),
             interaction: InteractionState::default(),
             clipboard: None,
             pending_scroll: None,
@@ -192,6 +195,7 @@ impl<Message: Clone> Ui<Message> {
                 let mut response = UiResponse { redraw: true, ..UiResponse::default() };
 
                 response.messages = self.hover_messages(Vec::new());
+                response.messages.extend(self.track_messages(&[], None));
 
                 response
             }
@@ -240,6 +244,16 @@ impl<Message: Clone> Ui<Message> {
                 if self.nodes[index].access.expanded.is_some_and(|expanded| expanded != wanted)
                     && let Some(message) =
                         self.nodes[index].behavior.on_click.clone().filter(|_| !self.nodes[index].behavior.disabled)
+                {
+                    response.messages.push(message);
+                }
+            }
+            Action::Increment | Action::Decrement => {
+                let step = if request.action == Action::Increment { NamedKey::ArrowRight } else { NamedKey::ArrowLeft };
+                let press = KeyPress { key: Key::Named(step), modifiers: ModifiersState::empty(), repeat: false };
+
+                if let Some(handler) = self.nodes[index].behavior.on_key.clone()
+                    && let Some(message) = handler(&press)
                 {
                     response.messages.push(message);
                 }
@@ -309,20 +323,44 @@ impl<Message: Clone> Ui<Message> {
             return;
         };
 
-        self.nodes = LayoutPass { fonts: &mut self.fonts, text: &mut self.text, scroll_offsets: &self.scroll_offsets }
-            .run(root, self.width, self.height);
+        self.nodes = LayoutPass {
+            fonts: &mut self.fonts,
+            text: &mut self.text,
+            scroll_offsets: &self.scroll_offsets,
+            overflowing: &self.overflowing,
+        }
+        .run(root.clone(), self.width, self.height);
         self.needs_layout = false;
+
+        let overflowing: HashSet<ElementKey> = self
+            .nodes
+            .iter()
+            .filter(|node| node.scroll_gutter > 0.0 && node.scroll_extent.is_some_and(|extent| extent > 0.5))
+            .map(|node| node.identity)
+            .collect();
+
+        if overflowing != self.overflowing {
+            self.overflowing = overflowing;
+            self.nodes = LayoutPass {
+                fonts: &mut self.fonts,
+                text: &mut self.text,
+                scroll_offsets: &self.scroll_offsets,
+                overflowing: &self.overflowing,
+            }
+            .run(root, self.width, self.height);
+        }
 
         if let Some(key) = self.pending_scroll.take()
             && self.scroll_node_into_view(key)
             && let Some(root) = self.root.clone()
         {
-            self.nodes =
-                LayoutPass { fonts: &mut self.fonts, text: &mut self.text, scroll_offsets: &self.scroll_offsets }.run(
-                    root,
-                    self.width,
-                    self.height,
-                );
+            self.nodes = LayoutPass {
+                fonts: &mut self.fonts,
+                text: &mut self.text,
+                scroll_offsets: &self.scroll_offsets,
+                overflowing: &self.overflowing,
+            }
+            .run(root, self.width, self.height);
         }
 
         self.prepare_fields();
@@ -468,6 +506,41 @@ impl<Message: Clone> Ui<Message> {
             .unwrap_or_default()
     }
 
+    fn track_messages(&mut self, chain: &[ElementKey], point: Option<(f32, f32)>) -> Vec<Message> {
+        let targets: Vec<ElementKey> = chain
+            .iter()
+            .copied()
+            .filter(|key| self.index_of(*key).is_some_and(|index| self.nodes[index].behavior.on_track.is_some()))
+            .collect();
+        let mut messages = Vec::new();
+
+        for key in &self.interaction.track_targets {
+            if !targets.contains(key)
+                && let Some(handler) = self.index_of(*key).and_then(|index| self.nodes[index].behavior.on_track.clone())
+            {
+                messages.push(handler(None));
+            }
+        }
+
+        if let Some(point) = point {
+            for key in &targets {
+                if let Some(index) = self.index_of(*key)
+                    && let Some(handler) = self.nodes[index].behavior.on_track.clone()
+                {
+                    let rect = self.frames[index].rect;
+                    let fraction =
+                        if rect.width > 0.0 { ((point.0 - rect.left) / rect.width).clamp(0.0, 1.0) } else { 0.0 };
+
+                    messages.push(handler(Some(fraction)));
+                }
+            }
+        }
+
+        self.interaction.track_targets = targets;
+
+        messages
+    }
+
     fn hover_messages(&mut self, chain: Vec<ElementKey>) -> Vec<Message> {
         let targets: Vec<ElementKey> = chain
             .iter()
@@ -503,6 +576,13 @@ impl<Message: Clone> Ui<Message> {
         self.interaction.pointer = Some(point);
 
         if let Some(drag) = self.interaction.drag {
+            if let PointerDrag::Sliding(key) = drag
+                && let Some(index) = self.index_of(key)
+                && let Some(message) = self.slide_message(index, point, SlidePhase::Move)
+            {
+                response.messages.push(message);
+            }
+
             self.continue_drag(drag, point);
             response.consumed = true;
             response.redraw = true;
@@ -514,7 +594,8 @@ impl<Message: Clone> Ui<Message> {
             response.redraw = true;
         }
 
-        response.messages = self.hover_messages(chain);
+        response.messages.extend(self.track_messages(&chain, Some(point)));
+        response.messages.extend(self.hover_messages(chain));
         response.consumed |= self.covers(point.0, point.1);
 
         response
@@ -539,6 +620,21 @@ impl<Message: Clone> Ui<Message> {
         self.interaction.last_press = Some((now, point));
 
         let chain = HitTester::chain(&self.nodes, index);
+
+        if let Some(&slider) = chain
+            .iter()
+            .find(|&&node| self.nodes[node].behavior.on_slide.is_some() && !self.nodes[node].behavior.disabled)
+        {
+            self.interaction.focused = FocusNavigator::focus_target(&self.nodes, index);
+            self.interaction.focus_visible = false;
+            self.interaction.drag = Some(PointerDrag::Sliding(self.nodes[slider].identity));
+
+            return UiResponse {
+                messages: self.slide_message(slider, point, SlidePhase::Start).into_iter().collect(),
+                consumed: true,
+                redraw: true,
+            };
+        }
 
         if let Some(drag) = self.scrollbar_drag(&chain, point) {
             self.interaction.drag = Some(drag);
@@ -579,12 +675,22 @@ impl<Message: Clone> Ui<Message> {
 
     fn released(&mut self) -> UiResponse<Message> {
         let pressed = self.interaction.pressed.take();
-        let dragged = self.interaction.drag.take().is_some();
+        let drag = self.interaction.drag.take();
+        let dragged = drag.is_some();
         let mut response = UiResponse {
             redraw: pressed.is_some() || dragged,
             consumed: pressed.is_some() || dragged,
             ..UiResponse::default()
         };
+
+        if let (Some(PointerDrag::Sliding(key)), Some(point)) = (drag, self.interaction.pointer)
+            && let Some(index) = self.index_of(key)
+            && let Some(message) = self.slide_message(index, point, SlidePhase::End)
+        {
+            response.messages.push(message);
+
+            return response;
+        }
         let Some(point) = self.interaction.pointer else {
             return response;
         };
@@ -858,6 +964,7 @@ impl<Message: Clone> Ui<Message> {
                     self.place_caret(index, point, true);
                 }
             }
+            PointerDrag::Sliding(_) => {}
             PointerDrag::Scrollbar { container, start_top, start_offset } => {
                 let Some(index) = self.index_of(container) else {
                     return;
@@ -871,6 +978,16 @@ impl<Message: Clone> Ui<Message> {
                 self.needs_layout = true;
             }
         }
+    }
+
+    fn slide_message(&self, index: usize, point: (f32, f32), phase: SlidePhase) -> Option<Message> {
+        let handler = self.nodes[index].behavior.on_slide.clone()?;
+        let rect = self.frames[index].rect;
+        let inset = self.nodes[index].behavior.slide_inset * self.frames[index].scale;
+        let travel = rect.width - 2.0 * inset;
+        let fraction = if travel > 0.0 { ((point.0 - rect.left - inset) / travel).clamp(0.0, 1.0) } else { 0.0 };
+
+        Some(handler(fraction, phase))
     }
 
     fn scrollbar_drag(&self, chain: &[usize], point: (f32, f32)) -> Option<PointerDrag> {

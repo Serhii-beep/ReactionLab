@@ -26,6 +26,7 @@ use crate::shadow_caster_state::ShadowCasterState;
 use crate::shadow_map::ShadowMap;
 use crate::smaa::Smaa;
 use crate::sphere_impostors::SphereImpostors;
+use crate::symmetry_guides::SymmetryGuides;
 use crate::{
     BenchArea, BenchCamera, BenchScene, FrameOutcome, GpuContext, LevelOfDetail, Look, QualityTier, SceneSurface,
 };
@@ -40,6 +41,7 @@ pub struct BenchRenderer {
     spheres: SphereImpostors,
     cylinders: BondCylinders,
     outline_hulls: OutlineHulls,
+    symmetry: SymmetryGuides,
     label_glyphs: LabelGlyphs,
     uploaded_revision: Option<u64>,
     depth_resolve: DepthResolve,
@@ -114,6 +116,7 @@ impl BenchRenderer {
             spheres: SphereImpostors::new(device, &frame_layout),
             cylinders: BondCylinders::new(device, &frame_layout),
             outline_hulls: OutlineHulls::new(device, &frame_layout),
+            symmetry: SymmetryGuides::new(device, &frame_layout),
             label_glyphs: LabelGlyphs::new(device, &gpu.queue, &frame_layout),
             uploaded_revision: None,
             depth_resolve: DepthResolve::new(device),
@@ -260,6 +263,7 @@ impl BenchRenderer {
             &self.cylinders,
         );
         self.outline_hulls.write(device, queue, &scene.outline(camera), look.accent);
+        self.symmetry.write(device, queue, scene.symmetry_guides(), scene.symmetry_revision(), look.accent);
         self.label_glyphs.write(device, queue, &scene.label_placements(camera, &look.label_ink), &scene_camera);
         queue.write_buffer(&self.frame, 0, bytemuck::bytes_of(&frame));
         self.ground.set_color(queue, look.ground);
@@ -381,7 +385,9 @@ impl BenchRenderer {
             self.ground.draw(&mut pass, &self.frame_bind_group, tier);
             self.spheres.draw(&mut pass, &self.frame_bind_group, tier);
             self.cylinders.draw(&mut pass, &self.frame_bind_group, tier, detail);
+            self.symmetry.draw_opaque(&mut pass, &self.frame_bind_group, tier);
             self.outline_hulls.draw(&mut pass, &self.frame_bind_group, tier);
+            self.symmetry.draw_translucent(&mut pass, &self.frame_bind_group, tier);
             self.label_glyphs.draw(&mut pass, &self.frame_bind_group, tier);
             self.effects.draw_sparks(&mut pass, &self.frame_bind_group, tier);
         }

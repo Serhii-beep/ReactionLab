@@ -27,4 +27,6 @@ pub(crate) struct LaidOutNode<Message> {
     pub(crate) enter: Option<(Paint, Transition)>,
     pub(crate) hidden: bool,
     pub(crate) scroll_extent: Option<f32>,
+    pub(crate) focus_from_parent: bool,
+    pub(crate) scroll_gutter: f32,
 }

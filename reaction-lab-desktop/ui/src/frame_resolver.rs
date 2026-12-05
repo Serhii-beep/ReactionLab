@@ -34,7 +34,10 @@ impl FrameResolver<'_> {
             let hovered = self.interaction.hovered.contains(&node.identity);
             let pressed = self.interaction.pressed == Some(node.identity);
             let focused = self.interaction.focused == Some(node.identity);
-            let paint = self.paint_of(node, hovered, pressed, focused);
+            let ringed = focused
+                || (node.focus_from_parent
+                    && node.parent.is_some_and(|parent| self.interaction.focused == Some(nodes[parent].identity)));
+            let paint = self.paint_of(node, hovered, pressed, ringed);
             let own_color = if hovered { node.hover_color.or(node.color) } else { node.color };
             let target = PaintTarget::of(&paint, own_color.unwrap_or(parent_color));
             let shown = self.animated(node.identity, node.transition, node.enter.as_ref(), target);
@@ -124,7 +127,11 @@ impl FrameResolver<'_> {
         target: PaintTarget,
     ) -> PaintTarget {
         let shortened = |transition: Transition| {
-            if self.reduced_motion { Transition::new(0.0, transition.easing) } else { transition }
+            if self.reduced_motion {
+                Transition::new(0.0, transition.easing).delayed(transition.delay_seconds)
+            } else {
+                transition
+            }
         };
         let now = self.now;
 

@@ -2,7 +2,7 @@ use glam::{DQuat, DVec3};
 
 use crate::three_math::normalized_turn;
 
-pub(crate) struct BestFitRotation {
+pub struct BestFitRotation {
     horn: [f64; 16],
 }
 
@@ -11,7 +11,7 @@ impl BestFitRotation {
     const CONTINUING_ITERATIONS: usize = 30;
     const IDENTITY_COLUMN_SHARE: f64 = 1e-6;
 
-    pub(crate) fn between(from: &[DVec3], onto: &[DVec3]) -> DQuat {
+    pub fn between(from: &[DVec3], onto: &[DVec3]) -> DQuat {
         let mut fit = Self::shifted(from, onto);
 
         for _ in 0..Self::SQUARINGS {

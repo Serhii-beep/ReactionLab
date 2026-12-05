@@ -93,7 +93,7 @@ impl ChemFormulaView {
         (run, subscript)
     }
 
-    fn charge_text(charge: i32) -> Option<String> {
+    pub(crate) fn charge_text(charge: i32) -> Option<String> {
         if charge == 0 {
             return None;
         }

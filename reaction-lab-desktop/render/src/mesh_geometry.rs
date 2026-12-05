@@ -37,6 +37,61 @@ impl MeshGeometry {
         mesh
     }
 
+    pub(crate) fn circle(segments: u16) -> Self {
+        let mut mesh = Self { vertices: Vec::new(), indices: Vec::new() };
+        let facing = DVec3::Z;
+
+        mesh.push(DVec3::ZERO, facing);
+
+        for segment in 0..=segments {
+            let angle = f64::from(segment) / f64::from(segments) * TAU;
+
+            mesh.push(DVec3::new(angle.cos(), angle.sin(), 0.0), facing);
+        }
+
+        for segment in 1..=segments {
+            mesh.indices.extend([segment, segment + 1, 0]);
+        }
+
+        mesh
+    }
+
+    pub(crate) fn sphere(width_segments: u16, height_segments: u16) -> Self {
+        let mut mesh = Self { vertices: Vec::new(), indices: Vec::new() };
+        let mut grid: Vec<Vec<u16>> = Vec::new();
+
+        for row in 0..=height_segments {
+            let polar = f64::from(row) / f64::from(height_segments) * std::f64::consts::PI;
+            let ring = (0..=width_segments)
+                .map(|column| {
+                    let azimuth = f64::from(column) / f64::from(width_segments) * TAU;
+                    let point = DVec3::new(-azimuth.cos() * polar.sin(), polar.cos(), azimuth.sin() * polar.sin());
+
+                    mesh.push(point, point.normalize_or_zero())
+                })
+                .collect();
+
+            grid.push(ring);
+        }
+
+        for row in 0..usize::from(height_segments) {
+            for column in 0..usize::from(width_segments) {
+                let (a, b) = (grid[row][column + 1], grid[row][column]);
+                let (c, d) = (grid[row + 1][column], grid[row + 1][column + 1]);
+
+                if row != 0 {
+                    mesh.indices.extend([a, b, d]);
+                }
+
+                if row != usize::from(height_segments) - 1 {
+                    mesh.indices.extend([b, c, d]);
+                }
+            }
+        }
+
+        mesh
+    }
+
     fn cap(&mut self, radial_segments: u16, sign: f64) {
         let centers = self.vertices.len() as u16;
         let up = DVec3::new(0.0, sign, 0.0);

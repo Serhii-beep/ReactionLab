@@ -66,6 +66,30 @@ impl CommandBarView {
                 Some(IconName::Atom),
                 LabMessage::ToggleTable,
             ))
+            .child(
+                Buttons::text(
+                    style,
+                    key.child("build"),
+                    ButtonVariant::Ghost,
+                    ControlSize::Small,
+                    &lab.text("app.build"),
+                    Some(IconName::Hexagon),
+                    LabMessage::ToggleBuilder,
+                )
+                .toggled(lab.builder_active()),
+            )
+            .child(
+                Buttons::text(
+                    style,
+                    key.child("conditions"),
+                    ButtonVariant::Ghost,
+                    ControlSize::Small,
+                    &lab.conditions_label(),
+                    Some(IconName::Thermometer),
+                    LabMessage::ToggleConditions,
+                )
+                .toggled(lab.conditions_open),
+            )
             .child(Self::language(style, lab))
             .child(
                 Buttons::icon(

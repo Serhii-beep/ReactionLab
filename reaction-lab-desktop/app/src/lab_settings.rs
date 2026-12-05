@@ -7,11 +7,16 @@ use crate::language::Language;
 use crate::theme_choice::ThemeChoice;
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
 pub(crate) struct LabSettings {
     #[serde(default)]
     pub(crate) language: Option<String>,
     #[serde(default)]
     pub(crate) theme: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) energy_diagram: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) builder_keys: Option<String>,
 }
 
 impl LabSettings {

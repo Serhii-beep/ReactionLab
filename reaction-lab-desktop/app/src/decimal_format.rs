@@ -3,6 +3,23 @@ use crate::language::Language;
 pub(crate) struct DecimalFormat;
 
 impl DecimalFormat {
+    pub(crate) fn significant(number: f64, maximum_significant: i32, language: Language) -> String {
+        if !number.is_finite() {
+            return String::new();
+        }
+
+        if number == 0.0 {
+            return Self::format(0.0, 0, 0, language);
+        }
+
+        let magnitude = number.abs().log10().floor() as i32;
+        let fraction = (maximum_significant - 1 - magnitude).max(0) as usize;
+        let whole_step = 10_f64.powi((magnitude + 1 - maximum_significant).max(0));
+        let rounded = if whole_step > 1.0 { (number / whole_step).round() * whole_step } else { number };
+
+        Self::format(rounded, 0, fraction, language)
+    }
+
     pub(crate) fn format(number: f64, minimum_fraction: usize, maximum_fraction: usize, language: Language) -> String {
         if !number.is_finite() {
             return String::new();

@@ -8,6 +8,7 @@ use crate::element_key::ElementKey;
 use crate::flatten_place::FlattenPlace;
 use crate::laid_out_content::LaidOutContent;
 use crate::laid_out_node::LaidOutNode;
+use crate::text_alignment::TextAlignment;
 use crate::text_layouter::TextLayouter;
 use crate::text_node::TextNode;
 use crate::ui_rect::UiRect;
@@ -28,8 +29,8 @@ impl<Message> Flattening<'_, Message> {
             return;
         };
         let rect = UiRect::new(
-            origin.0 + layout.location.x,
-            origin.1 + layout.location.y,
+            origin.0 + layout.location.x + element.shift_share.0 * layout.size.width,
+            origin.1 + layout.location.y + element.shift_share.1 * layout.size.height,
             layout.size.width,
             layout.size.height,
         );
@@ -83,15 +84,19 @@ impl<Message> Flattening<'_, Message> {
             transition,
             enter,
             hidden,
+            focus_from_parent,
+            scroll_gutter,
             ..
         } = element;
         let content = match content {
             Content::Empty => LaidOutContent::Empty,
             Content::Icon(mark) => LaidOutContent::Icon(mark),
             Content::Field(field) => LaidOutContent::Field(field),
+            Content::Drawing(drawing) => LaidOutContent::Drawing(drawing),
             Content::Text(block) => {
                 let hash = TextLayouter::hash_of(&block);
-                let width = (block.wraps || block.ellipsis).then_some(content_rect.width + Self::TEXT_SLACK);
+                let width = (block.wraps || block.ellipsis || block.alignment != TextAlignment::Start)
+                    .then_some(content_rect.width + Self::TEXT_SLACK);
 
                 LaidOutContent::Text { block, hash, width }
             }
@@ -118,6 +123,8 @@ impl<Message> Flattening<'_, Message> {
             enter,
             hidden,
             scroll_extent,
+            focus_from_parent,
+            scroll_gutter,
         });
 
         let child_ids = self.tree.children(node_id).unwrap_or_default();

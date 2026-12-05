@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 
+use crate::reaction_outcome::ReactionOutcome;
 use crate::substance_summary::SubstanceSummary;
 use crate::undo_history::UndoHistory;
 use crate::workspace_item::WorkspaceItem;
@@ -77,6 +78,12 @@ impl Workspace {
 
             self.history.commit(next);
         }
+    }
+
+    pub(crate) fn apply_outcome(&mut self, outcome: &ReactionOutcome) {
+        let next = outcome.applied_to(self.entries());
+
+        self.history.commit(next);
     }
 
     pub(crate) fn clear(&mut self) {

@@ -17,12 +17,14 @@ impl PaintAnimation {
             return self.to;
         }
 
-        let progress = now.duration_since(self.started).as_secs_f32() / self.transition.seconds;
+        let progress = (now.duration_since(self.started).as_secs_f32() - self.transition.delay_seconds)
+            / self.transition.seconds.max(f32::EPSILON);
 
         self.from.mixed(self.to, self.transition.eased(progress.clamp(0.0, 1.0)))
     }
 
     pub(crate) fn finished_at(&self, now: Instant) -> bool {
-        self.transition.seconds <= 0.0 || now.duration_since(self.started).as_secs_f32() >= self.transition.seconds
+        now.duration_since(self.started).as_secs_f32()
+            >= self.transition.delay_seconds + self.transition.seconds.max(0.0)
     }
 }

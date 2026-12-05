@@ -66,14 +66,17 @@ impl AboutSheetView {
             .gap(DesignTokens::SPACE_3)
             .padding_sides(DesignTokens::SPACE_5, DesignTokens::SPACE_5, DesignTokens::SPACE_3, DesignTokens::SPACE_5)
             .child(titles)
-            .child(Buttons::icon(
-                style,
-                Self::key().child("close"),
-                ControlSize::Small,
-                IconName::X,
-                &lab.text("lab.about.close"),
-                LabMessage::CloseAbout,
-            ));
+            .child(
+                Buttons::icon(
+                    style,
+                    Self::key().child("close"),
+                    ControlSize::Small,
+                    IconName::X,
+                    &lab.text("lab.about.close"),
+                    LabMessage::CloseAbout,
+                )
+                .autofocus(),
+            );
         let body = match detail {
             Some(detail) => Self::sections(style, lab, detail),
             None if lab.catalog.detail_failed(&substance_id) => vec![EmptyStateView::build(
@@ -126,7 +129,9 @@ impl AboutSheetView {
                     .padding_sides(0.0, DesignTokens::SPACE_5, DesignTokens::SPACE_5, DesignTokens::SPACE_5)
                     .grow(1.0)
                     .min_height_zero()
+                    .key(Self::key().child("body"))
                     .scroll_vertically()
+                    .scroll_gutter(ShellStyle::SCROLLBAR_GUTTER)
                     .children(body),
             );
 

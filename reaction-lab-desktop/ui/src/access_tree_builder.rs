@@ -100,6 +100,7 @@ impl AccessTreeBuilder {
         node.access.role.or(match &node.content {
             LaidOutContent::Text { .. } => Some(Role::Label),
             LaidOutContent::Field(_) => Some(Role::TextInput),
+            LaidOutContent::Drawing(_) => Some(Role::Image),
             LaidOutContent::Icon(_) | LaidOutContent::Empty if node.behavior.on_click.is_some() => Some(Role::Button),
             LaidOutContent::Icon(_) | LaidOutContent::Empty => None,
         })
@@ -135,6 +136,18 @@ impl AccessTreeBuilder {
 
         if let Some(value) = &access.value {
             access_node.set_value(value.clone());
+        }
+
+        if let Some(numeric) = access.numeric {
+            access_node.set_numeric_value(numeric.value);
+            access_node.set_min_numeric_value(numeric.minimum);
+            access_node.set_max_numeric_value(numeric.maximum);
+            access_node.set_numeric_value_step(numeric.step);
+
+            if node.behavior.on_key.is_some() && !node.behavior.disabled {
+                access_node.add_action(Action::Increment);
+                access_node.add_action(Action::Decrement);
+            }
         }
 
         if let Some(expanded) = access.expanded {

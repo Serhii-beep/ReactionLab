@@ -29,7 +29,7 @@ impl AtomBalls {
             .unwrap_or(Color::BLACK)
     }
 
-    fn hex_color(written: &str) -> Option<Color> {
+    pub(crate) fn hex_color(written: &str) -> Option<Color> {
         let digits = written.strip_prefix('#')?;
         let channels: Vec<u8> = match digits.len() {
             6 => (0..3)

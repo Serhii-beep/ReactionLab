@@ -1,6 +1,7 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use taffy::prelude::{AvailableSpace, NodeId, Size, Style, TaffyTree};
+use taffy::util::ResolveOrZero;
 use taffy::{LayoutInput, LayoutOutput, TaffyResult, compute_leaf_layout};
 
 use crate::content::Content;
@@ -21,6 +22,7 @@ pub(crate) struct LayoutPass<'a> {
     pub(crate) fonts: &'a mut FontLibrary,
     pub(crate) text: &'a mut TextCache,
     pub(crate) scroll_offsets: &'a HashMap<ElementKey, f32>,
+    pub(crate) overflowing: &'a HashSet<ElementKey>,
 }
 
 impl LayoutPass<'_> {
@@ -28,10 +30,10 @@ impl LayoutPass<'_> {
         let mut tree: TaffyTree<TextNode> = TaffyTree::new();
         let mut blocks: Vec<(TextBlock, u64)> = Vec::new();
         let mut field_heights: Vec<f32> = Vec::new();
-        let Ok(root_id) = Self::build(&mut tree, &root, &mut blocks, &mut field_heights) else {
+        let Ok(root_id) = Self::build(&mut tree, &root, &mut blocks, &mut field_heights, self.overflowing) else {
             return Vec::new();
         };
-        let LayoutPass { fonts, text, scroll_offsets } = self;
+        let LayoutPass { fonts, text, scroll_offsets, .. } = self;
 
         text.begin_generation();
 
@@ -56,8 +58,8 @@ impl LayoutPass<'_> {
                     }
                     Some(TextNode::Block(index)) => {
                         let (block, hash) = &blocks[*index];
-
-                        compute_leaf_layout(
+                        let mut baseline = None;
+                        let mut output = compute_leaf_layout(
                             inputs,
                             style,
                             |_, _| 0.0,
@@ -68,14 +70,27 @@ impl LayoutPass<'_> {
                                     AvailableSpace::MaxContent => None,
                                 });
                                 let width = if block.wraps || block.ellipsis { width } else { None };
-                                let (measured_width, measured_height) = text.measure(fonts, block, *hash, width);
+                                let (measured_width, measured_height, first_baseline) =
+                                    text.measure(fonts, block, *hash, width);
+
+                                baseline = first_baseline;
 
                                 Size {
                                     width: known.width.unwrap_or((measured_width * 64.0).ceil() / 64.0),
                                     height: known.height.unwrap_or(measured_height),
                                 }
                             },
-                        )
+                        );
+
+                        if let Some(baseline) = baseline {
+                            let parent_width = inputs.parent_size.width;
+                            let content_top = style.padding.top.resolve_or_zero(parent_width, |_, _| 0.0)
+                                + style.border.top.resolve_or_zero(parent_width, |_, _| 0.0);
+
+                            output.baselines.first = Some(content_top + baseline);
+                        }
+
+                        output
                     }
                 }
             },
@@ -110,8 +125,15 @@ impl LayoutPass<'_> {
         element: &Element<Message>,
         blocks: &mut Vec<(TextBlock, u64)>,
         field_heights: &mut Vec<f32>,
+        overflowing: &HashSet<ElementKey>,
     ) -> TaffyResult<NodeId> {
-        let style = element.style.clone();
+        let mut style = element.style.clone();
+
+        if element.scroll_gutter > 0.0 && element.key.is_some_and(|key| overflowing.contains(&key)) {
+            let right = style.padding.right.into_raw().value();
+
+            style.padding.right = taffy::LengthPercentage::length(right + element.scroll_gutter);
+        }
 
         match &element.content {
             Content::Text(block) => {
@@ -122,11 +144,11 @@ impl LayoutPass<'_> {
                 field_heights.push(field.style.line_height);
                 tree.new_leaf_with_context(style, TextNode::Field(field_heights.len() - 1))
             }
-            Content::Empty | Content::Icon(_) => {
+            Content::Empty | Content::Icon(_) | Content::Drawing(_) => {
                 let children = element
                     .children
                     .iter()
-                    .map(|child| Self::build(tree, child, blocks, field_heights))
+                    .map(|child| Self::build(tree, child, blocks, field_heights, overflowing))
                     .collect::<TaffyResult<Vec<NodeId>>>()?;
 
                 tree.new_with_children(style, &children)

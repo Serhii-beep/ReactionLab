@@ -3,6 +3,7 @@ use std::collections::HashMap;
 use cosmic_text::Buffer;
 
 use crate::draw_list::DrawList;
+use crate::drawing_draw::DrawingDraw;
 use crate::element_key::ElementKey;
 use crate::field_display::FieldDisplay;
 use crate::field_state::FieldState;
@@ -97,6 +98,25 @@ impl DrawListBuilder<'_> {
 
             match &node.content {
                 LaidOutContent::Empty => {}
+                LaidOutContent::Drawing(drawing) => {
+                    let bleed = drawing.bleed * frame.scale;
+                    let content = frame.content_rect.expanded(bleed).scaled(scale);
+                    let left = content.left.round();
+                    let top = content.top.round();
+
+                    list.drawings[node.layer].push(DrawingDraw {
+                        drawing: drawing.clone(),
+                        rect: UiRect::new(
+                            left,
+                            top,
+                            (content.right() - left).round().max(1.0),
+                            (content.bottom() - top).round().max(1.0),
+                        ),
+                        clip,
+                        opacity,
+                        unit,
+                    });
+                }
                 LaidOutContent::Icon(mark) => {
                     let size = (mark.size * unit).round().max(1.0);
                     let left = (rect.left + (rect.width - size) / 2.0).round();

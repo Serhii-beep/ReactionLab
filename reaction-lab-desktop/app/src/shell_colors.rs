@@ -34,6 +34,8 @@ pub(crate) struct ShellColors {
     pub(crate) glass_border: Rgba,
     pub(crate) scrim: Rgba,
     pub(crate) cat_ink: Rgba,
+    pub(crate) energy_exo: Rgba,
+    pub(crate) energy_endo: Rgba,
     dark: bool,
 }
 
@@ -71,6 +73,8 @@ impl ShellColors {
             glass_border: color(theme.glass_border),
             scrim: color(theme.scrim),
             cat_ink: color(theme.cat_ink),
+            energy_exo: color(theme.energy_exo),
+            energy_endo: color(theme.energy_endo),
             dark,
         }
     }

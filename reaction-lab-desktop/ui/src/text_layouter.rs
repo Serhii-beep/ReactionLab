@@ -77,6 +77,10 @@ impl TextLayouter {
         })
     }
 
+    pub(crate) fn first_baseline_of(buffer: &Buffer) -> Option<f32> {
+        buffer.layout_runs().next().map(|run| run.line_y)
+    }
+
     pub(crate) fn hash_of(block: &TextBlock) -> u64 {
         let mut hasher = std::hash::DefaultHasher::new();
 

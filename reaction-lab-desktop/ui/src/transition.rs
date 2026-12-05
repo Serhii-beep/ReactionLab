@@ -2,6 +2,7 @@
 pub struct Transition {
     pub seconds: f32,
     pub easing: [f32; 4],
+    pub delay_seconds: f32,
 }
 
 impl Transition {
@@ -10,7 +11,13 @@ impl Transition {
     pub const ACCELERATE: [f32; 4] = [0.3, 0.0, 1.0, 1.0];
 
     pub const fn new(seconds: f32, easing: [f32; 4]) -> Self {
-        Self { seconds, easing }
+        Self { seconds, easing, delay_seconds: 0.0 }
+    }
+
+    pub const fn delayed(mut self, delay_seconds: f32) -> Self {
+        self.delay_seconds = delay_seconds;
+
+        self
     }
 
     pub fn eased(&self, progress: f32) -> f32 {

@@ -8,7 +8,7 @@ use crate::matter::FLAME_CEILING_KELVIN;
 use crate::molecule::Molecule;
 use crate::release_shares::ReleaseShares;
 
-pub(crate) struct EnergyLedger {
+pub struct EnergyLedger {
     schedule: DynamicsSchedule,
     ambient_kelvin: f64,
     activation_shares: Vec<f64>,
@@ -45,7 +45,7 @@ impl EnergyLedger {
         Self::kelvin_heated_by(self.energy_at(atom_index, seconds), 1, self.ambient_kelvin).min(FLAME_CEILING_KELVIN)
     }
 
-    pub(crate) fn kelvin_heated_by(kilojoules_per_mole: f64, atom_count: usize, start_kelvin: f64) -> f64 {
+    pub fn kelvin_heated_by(kilojoules_per_mole: f64, atom_count: usize, start_kelvin: f64) -> f64 {
         start_kelvin + kilojoules_per_mole / (atom_count as f64 * Self::DULONG_PETIT_KILOJOULES_PER_MOLE_KELVIN)
     }
 

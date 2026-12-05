@@ -5,6 +5,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use glam::{DVec2, DVec3};
 
 use crate::atom_labels::AtomLabels;
+use crate::bench_ambient::BenchAmbient;
 use crate::bench_bounds::BenchBounds;
 use crate::bench_layout::BenchLayout;
 use crate::dynamics_recording::DynamicsRecording;
@@ -19,6 +20,7 @@ use crate::lens_shift::LensShift;
 use crate::matter::ROOM_TEMPERATURE_KELVIN;
 use crate::orbit_controls::OrbitControls;
 use crate::outlined_bond::OutlinedBond;
+use crate::ray_segment::RaySegment;
 use crate::reaction_effects::ReactionEffects;
 use crate::reaction_light::ReactionLight;
 use crate::reaction_lights::ReactionLights;
@@ -28,14 +30,15 @@ use crate::screen_projection::{projected_radius, world_per_pixel};
 use crate::selection_outline::SelectionOutline;
 use crate::shown_bench::ShownBench;
 use crate::{
-    BenchCamera, DirectorStatus, LayoutUnit, LevelOfDetail, Look, PlacedUnit, QualityLevel, ReactionDirector,
-    ReactionScript, SceneUpdate, UnitAnchor,
+    AtomPick, BenchCamera, BondPick, DirectorStatus, LayoutUnit, LevelOfDetail, Look, PlacedUnit, QualityLevel,
+    ReactionDirector, ReactionScript, SceneUpdate, SymmetryGuideSet, UnitAnchor,
 };
 
 static LAYOUT_REVISIONS: AtomicU64 = AtomicU64::new(1);
 
 pub struct BenchScene {
     layout: BenchLayout,
+    ambient: BenchAmbient,
     motion: Option<ReactionMotion>,
     director: ReactionDirector,
     recording_cache: Option<(Arc<ReactionScript>, Arc<DynamicsRecording>)>,
@@ -54,6 +57,8 @@ pub struct BenchScene {
     detail_ceiling: LevelOfDetail,
     camera_was_moving: bool,
     layout_revision: u64,
+    symmetry_guides: Option<SymmetryGuideSet>,
+    symmetry_revision: u64,
     needs_render: bool,
 }
 
@@ -66,6 +71,7 @@ impl Default for BenchScene {
             labels_shown: ShownBench::Bench,
             outlined_bonds: Vec::new(),
             layout,
+            ambient: BenchAmbient::room(),
             motion: None,
             director: ReactionDirector::default(),
             recording_cache: None,
@@ -81,6 +87,8 @@ impl Default for BenchScene {
             detail_ceiling: LevelOfDetail::High,
             camera_was_moving: false,
             layout_revision: LAYOUT_REVISIONS.fetch_add(1, Ordering::Relaxed),
+            symmetry_guides: None,
+            symmetry_revision: 0,
             needs_render: true,
         }
     }
@@ -96,6 +104,18 @@ impl BenchScene {
         self.layout = BenchLayout::of(units, ROOM_TEMPERATURE_KELVIN);
         self.fit_bench(camera, animated);
         self.show();
+    }
+
+    pub fn set_ambient(&mut self, ambient: BenchAmbient) {
+        if ambient == self.ambient {
+            return;
+        }
+
+        self.ambient = ambient;
+
+        if self.motion.is_none() {
+            self.show();
+        }
     }
 
     pub fn begin_run(&mut self, script: Arc<ReactionScript>, camera: &mut BenchCamera, animated: bool) {
@@ -213,6 +233,100 @@ impl BenchScene {
         }
 
         nearest.map(|unit| &shown.units[unit])
+    }
+
+    pub fn pick_atom(&self, camera: &BenchCamera, cursor: DVec2) -> Option<AtomPick> {
+        let (origin, direction) = self.pick_ray(camera, cursor)?;
+        let shown = self.layout();
+        let mut nearest = None;
+        let mut best = f64::INFINITY;
+
+        for (index, atom) in shown.atoms.iter().enumerate() {
+            if let Some(distance) = Self::hit_distance_squared(origin, direction, atom.position, atom.radius)
+                && distance < best
+            {
+                best = distance;
+                nearest = Some(index);
+            }
+        }
+
+        let index = nearest?;
+        let unit_index = shown.atoms[index].unit_index;
+        let first = shown.atoms.iter().position(|atom| atom.unit_index == unit_index)?;
+
+        Some(AtomPick { unit_id: shown.units.get(unit_index)?.id.clone(), atom_index: index - first })
+    }
+
+    pub fn pick_bond(&self, camera: &BenchCamera, cursor: DVec2, reach: f64) -> Option<BondPick> {
+        let (origin, direction) = self.pick_ray(camera, cursor)?;
+        let layout = &self.layout;
+        let mut nearest = None;
+        let mut best = f64::INFINITY;
+
+        for bond in &layout.bonds {
+            let (Some(from), Some(to)) = (layout.atoms.get(bond.from), layout.atoms.get(bond.to)) else {
+                continue;
+            };
+            let (squared, on_ray) = RaySegment::distance_squared(origin, direction, from.position, to.position);
+
+            if squared <= reach * reach {
+                let distance = on_ray.distance_squared(origin);
+
+                if distance < best {
+                    best = distance;
+                    nearest = Some(bond);
+                }
+            }
+        }
+
+        let bond = nearest?;
+        let unit_index = layout.atoms[bond.from].unit_index;
+        let first = layout.atoms.iter().position(|atom| atom.unit_index == unit_index)?;
+
+        Some(BondPick {
+            unit_id: layout.units.get(unit_index)?.id.clone(),
+            from_index: bond.from - first,
+            to_index: bond.to - first,
+        })
+    }
+
+    pub fn atom_anchor(&self, unit_id: &str, atom_index: usize, camera: &BenchCamera) -> Option<UnitAnchor> {
+        let atom = self.unit_atom(unit_id, atom_index)?;
+
+        Some(Self::anchor_at(atom.position, atom.radius, camera))
+    }
+
+    pub fn bond_anchor(
+        &self,
+        unit_id: &str,
+        (from_index, to_index): (usize, usize),
+        radius: f64,
+        camera: &BenchCamera,
+    ) -> Option<UnitAnchor> {
+        let from = self.unit_atom(unit_id, from_index)?.position;
+        let to = self.unit_atom(unit_id, to_index)?.position;
+
+        Some(Self::anchor_at(from.lerp(to, 0.5), radius, camera))
+    }
+
+    pub fn atom_position(&self, unit_id: &str, atom_index: usize) -> Option<DVec3> {
+        self.unit_atom(unit_id, atom_index).map(|atom| atom.position)
+    }
+
+    pub fn set_symmetry_guides(&mut self, guides: Option<SymmetryGuideSet>) {
+        if guides != self.symmetry_guides {
+            self.symmetry_guides = guides;
+            self.symmetry_revision = LAYOUT_REVISIONS.fetch_add(1, Ordering::Relaxed);
+            self.needs_render = true;
+        }
+    }
+
+    pub(crate) fn symmetry_guides(&self) -> Option<&SymmetryGuideSet> {
+        self.symmetry_guides.as_ref()
+    }
+
+    pub(crate) fn symmetry_revision(&self) -> u64 {
+        self.symmetry_revision
     }
 
     pub fn anchor_for(&self, unit_id: &str, camera: &BenchCamera) -> Option<UnitAnchor> {
@@ -378,6 +492,10 @@ impl BenchScene {
     }
 
     fn show(&mut self) {
+        if self.motion.is_none() {
+            self.settle_ambient();
+        }
+
         let shown_bench = self.motion.as_ref().map_or(ShownBench::Bench, ReactionMotion::shown_bench);
         let shown = self.motion.as_ref().map_or(&self.layout, ReactionMotion::shown);
         let incandescence = Incandescence::get();
@@ -400,6 +518,20 @@ impl BenchScene {
         self.needs_render = true;
     }
 
+    fn settle_ambient(&mut self) {
+        let BenchLayout { atoms, units, .. } = &mut self.layout;
+
+        for atom in atoms.iter_mut() {
+            atom.temperature_kelvin = self.ambient.kelvin;
+
+            if let Some(phase) =
+                units.get(atom.unit_index).and_then(|unit| self.ambient.phase_by_substance_id.get(&unit.substance_id))
+            {
+                atom.phase = *phase;
+            }
+        }
+    }
+
     fn fit_bench(&mut self, camera: &mut BenchCamera, animated: bool) {
         let distance = self.frame_bench(camera, animated && !self.run_camera.directing());
 
@@ -411,6 +543,50 @@ impl BenchScene {
             self.run_camera.nearest_distance(camera.distance_per_framed_radius(self.lens_shift.shown_height_share()))
         } else {
             camera_distance
+        }
+    }
+
+    fn pick_ray(&self, camera: &BenchCamera, cursor: DVec2) -> Option<(DVec3, DVec3)> {
+        let (width, height) = (camera.viewport_width(), camera.viewport_height());
+
+        if width == 0.0 || height == 0.0 {
+            return None;
+        }
+
+        let scene_camera = camera.scene_camera();
+
+        Some((
+            scene_camera.position(),
+            scene_camera.ray_direction(DVec2::new((cursor.x / width) * 2.0 - 1.0, -(cursor.y / height) * 2.0 + 1.0)),
+        ))
+    }
+
+    fn unit_atom(&self, unit_id: &str, atom_index: usize) -> Option<&crate::placed_atom::PlacedAtom> {
+        let layout = &self.layout;
+        let unit_index = layout.units.iter().position(|unit| unit.id == unit_id)?;
+        let first = layout.atoms.iter().position(|atom| atom.unit_index == unit_index)?;
+
+        layout.atoms.get(first + atom_index).filter(|atom| atom.unit_index == unit_index)
+    }
+
+    fn anchor_at(center: DVec3, radius: f64, camera: &BenchCamera) -> UnitAnchor {
+        let scene_camera = camera.scene_camera();
+        let clip = scene_camera.webgl_projection() * scene_camera.view() * center.extend(1.0);
+        let ndc = clip.truncate() / clip.w;
+        let (width, height) = (camera.viewport_width(), camera.viewport_height());
+
+        UnitAnchor {
+            center_x: ((ndc.x + 1.0) / 2.0) * width,
+            center_y: ((1.0 - ndc.y) / 2.0) * height,
+            radius_pixels: projected_radius(
+                radius,
+                scene_camera.position().distance(center),
+                OrbitControls::FIELD_OF_VIEW_DEGREES,
+                height,
+            ),
+            viewport_width: width,
+            viewport_height: height,
+            on_screen: ndc.z <= 1.0,
         }
     }
 

@@ -1,7 +1,11 @@
+use crate::conditions_fix::ConditionsFix;
 use crate::grid_step::GridStep;
 use crate::language::Language;
+use crate::run_step::RunStep;
+use crate::select_action::SelectAction;
 use crate::substance_summary::SubstanceSummary;
 use crate::theme_choice::ThemeChoice;
+use reaction_lab_ui::SlidePhase;
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum LabMessage {
@@ -46,4 +50,46 @@ pub(crate) enum LabMessage {
     DismissToast(u64),
     Dismiss,
     RemoveSelected,
+    CloseConditions,
+    ToggleConditions,
+    SetCelsius(f64),
+    SetPressureStop(f64),
+    ResetConditions,
+    UseCatalogConditions,
+    ReactionMenu(SelectAction),
+    StudyConditions(String),
+    ApplyFix(ConditionsFix),
+    AddOneOf { substance_id: String, name: String },
+    RunReaction(String),
+    TogglePause,
+    RestartRun,
+    ReplayRun,
+    StopRun,
+    StepRun(RunStep),
+    Scrub { seconds: f64, phase: SlidePhase },
+    SeekRun(f64),
+    ScrubHover(Option<f32>),
+    ToggleEnergyDiagram,
+    OpenBuilder,
+    CloseBuilder,
+    ToggleBuilder,
+    BuilderAddElement(String),
+    BuilderBondOrder(u8),
+    BuilderToggleConnect,
+    BuilderChargeShift(i32),
+    BuilderChargeAuto,
+    BuilderDelete,
+    BuilderToggleSingleKeys,
+    BuilderUndo,
+    BuilderRedo,
+    BuilderNew,
+    BuilderFillHydrogens,
+    BuilderToggleSymmetry,
+    BuilderRename(String),
+    BuilderSave,
+    BuilderForget,
+    BuilderPlace,
+    BuilderStepSelection(isize),
+    BuilderLink,
+    BuilderEscape,
 }
