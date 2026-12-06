@@ -25,19 +25,28 @@
           </span>
         </button>
 
-        <button rlButton variant="ghost" size="sm" (click)="ui.toggleTable()">
+        @let wide = breakpoints.wide();
+        @let conditionsLabel = lab.isStandard() ? t('conditions') : t('conditionsValue', { celsius: lab.celsius(), atmospheres: atmospheres() });
+
+        <button rlButton variant="ghost" size="sm" [class.rl-icon-button]="!wide" [attr.aria-label]="wide ? null : t('periodicTable')" (click)="ui.toggleTable()">
           <rl-icon [icon]="icons.atom" size="sm"></rl-icon>
-          <span>{{ t('periodicTable') }}</span>
+          @if (wide) {
+            <span>{{ t('periodicTable') }}</span>
+          }
         </button>
 
-        <button rlButton variant="ghost" size="sm" [attr.aria-pressed]="ui.builderOpen()" (click)="ui.builderOpen() ? ui.closeBuilder() : ui.openBuilder()">
+        <button rlButton variant="ghost" size="sm" [class.rl-icon-button]="!wide" [attr.aria-label]="wide ? null : t('build')" [attr.aria-pressed]="ui.builderOpen()" (click)="ui.builderOpen() ? ui.closeBuilder() : ui.openBuilder()">
           <rl-icon [icon]="icons.hexagon" size="sm"></rl-icon>
-          <span>{{ t('build') }}</span>
+          @if (wide) {
+            <span>{{ t('build') }}</span>
+          }
         </button>
 
-        <button rlButton variant="ghost" size="sm" [attr.aria-pressed]="ui.conditionsOpen()" (click)="ui.conditionsOpen() ? ui.closeConditions() : ui.openConditions()">
+        <button rlButton variant="ghost" size="sm" [class.rl-icon-button]="!wide" [attr.aria-label]="wide ? null : conditionsLabel" [attr.aria-pressed]="ui.conditionsOpen()" (click)="ui.conditionsOpen() ? ui.closeConditions() : ui.openConditions()">
           <rl-icon [icon]="icons.thermometer" size="sm"></rl-icon>
-          <span>{{ lab.isStandard() ? t('conditions') : t('conditionsValue', { celsius: lab.celsius(), atmospheres: atmospheres() }) }}</span>
+          @if (wide) {
+            <span>{{ conditionsLabel }}</span>
+          }
         </button>
 
         <rl-language-toggle [label]="t('language.label')"></rl-language-toggle>

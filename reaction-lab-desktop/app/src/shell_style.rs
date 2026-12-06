@@ -8,15 +8,22 @@ pub(crate) struct ShellStyle {
     pub(crate) colors: ShellColors,
     pub(crate) dark: bool,
     pub(crate) until_desktop: bool,
+    pub(crate) until_wide: bool,
 }
 
 impl ShellStyle {
+    pub(crate) const WIDE_WIDTH: f32 = 1600.0;
     pub(crate) const DESKTOP_WIDTH: f32 = 1280.0;
     pub(crate) const COMPACT_WIDTH: f32 = 768.0;
     pub(crate) const SCROLLBAR_GUTTER: f32 = 11.0;
 
     pub(crate) fn new(dark: bool, width: f32) -> Self {
-        Self { colors: ShellColors::of(dark), dark, until_desktop: width < Self::DESKTOP_WIDTH }
+        Self {
+            colors: ShellColors::of(dark),
+            dark,
+            until_desktop: width < Self::DESKTOP_WIDTH,
+            until_wide: width < Self::WIDE_WIDTH,
+        }
     }
 
     pub(crate) fn bar_height(&self) -> f32 {

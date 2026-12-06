@@ -57,35 +57,29 @@ impl CommandBarView {
             .center_items()
             .justify(JustifyContent::FLEX_END)
             .gap(DesignTokens::SPACE_1)
-            .child(Buttons::text(
+            .child(Self::action(
                 style,
                 key.child("table"),
-                ButtonVariant::Ghost,
-                ControlSize::Small,
                 &lab.text("app.periodicTable"),
-                Some(IconName::Atom),
+                IconName::Atom,
                 LabMessage::ToggleTable,
             ))
             .child(
-                Buttons::text(
+                Self::action(
                     style,
                     key.child("build"),
-                    ButtonVariant::Ghost,
-                    ControlSize::Small,
                     &lab.text("app.build"),
-                    Some(IconName::Hexagon),
+                    IconName::Hexagon,
                     LabMessage::ToggleBuilder,
                 )
                 .toggled(lab.builder_active()),
             )
             .child(
-                Buttons::text(
+                Self::action(
                     style,
                     key.child("conditions"),
-                    ButtonVariant::Ghost,
-                    ControlSize::Small,
                     &lab.conditions_label(),
-                    Some(IconName::Thermometer),
+                    IconName::Thermometer,
                     LabMessage::ToggleConditions,
                 )
                 .toggled(lab.conditions_open),
@@ -121,6 +115,20 @@ impl CommandBarView {
             .child(titles)
             .child(Element::container().row().centered().min_width_zero().child(Self::search_cue(style, lab)))
             .child(actions)
+    }
+
+    fn action(
+        style: &ShellStyle,
+        key: ElementKey,
+        label: &str,
+        icon: IconName,
+        message: LabMessage,
+    ) -> Element<LabMessage> {
+        if style.until_wide {
+            Buttons::icon(style, key, ControlSize::Small, icon, label, message)
+        } else {
+            Buttons::text(style, key, ButtonVariant::Ghost, ControlSize::Small, label, Some(icon), message)
+        }
     }
 
     fn search_cue(style: &ShellStyle, lab: &Lab) -> Element<LabMessage> {
@@ -185,7 +193,6 @@ impl CommandBarView {
             .justify(JustifyContent::SPACE_BETWEEN)
             .gap(DesignTokens::SPACE_2)
             .width(144.0)
-            .shrink(0.0)
             .height(style.control_height(ControlSize::Small))
             .padding_axes(0.0, DesignTokens::SPACE_3)
             .border_width(1.0, 1.0, 1.0, 1.0)
@@ -201,12 +208,9 @@ impl CommandBarView {
             .label(lab.text("app.language.label"))
             .value(lab.language().native_name())
             .expanded(lab.language_menu_open)
-            .child(
-                Element::text(
-                    TextBlock::plain(lab.language().native_name(), style.sans(DesignTokens::TEXT_SM, 1.5)).ellipsized(),
-                )
-                .min_width_zero(),
-            )
+            .child(Element::text(
+                TextBlock::plain(lab.language().native_name(), style.sans(DesignTokens::TEXT_SM, 1.5)).single_line(),
+            ))
             .child(Element::icon(IconMark::new(IconName::ChevronDown, 14.0).color(colors.text_tertiary)))
     }
 }

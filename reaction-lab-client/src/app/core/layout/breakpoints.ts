@@ -7,6 +7,7 @@ export type ViewportSize = 'compact' | 'tablet' | 'desktop'
 
 const COMPACT = '(max-width: 47.9375rem)';
 const DESKTOP = '(min-width: 80rem)';
+const WIDE = '(min-width: 100rem)';
 
 @Service()
 export class Breakpoints {
@@ -14,6 +15,9 @@ export class Breakpoints {
         inject(BreakpointObserver).observe([COMPACT, DESKTOP]).pipe(map(resolveSize)),
         { initialValue: 'desktop' as ViewportSize }
     );
+    readonly wide = toSignal(inject(BreakpointObserver).observe(WIDE).pipe(map((state) => state.matches)), {
+        initialValue: true
+    });
 }
 
 function resolveSize(state: BreakpointState): ViewportSize {

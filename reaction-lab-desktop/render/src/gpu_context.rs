@@ -12,13 +12,25 @@ impl GpuContext {
         instance: wgpu::Instance,
         compatible_surface: Option<&wgpu::Surface<'_>>,
     ) -> Result<Self, GpuSetupError> {
-        let adapter = instance
+        let adapter = Self::adapter(&instance, compatible_surface).await?;
+
+        Self::with_adapter(instance, adapter).await
+    }
+
+    pub async fn adapter(
+        instance: &wgpu::Instance,
+        compatible_surface: Option<&wgpu::Surface<'_>>,
+    ) -> Result<wgpu::Adapter, GpuSetupError> {
+        Ok(instance
             .request_adapter(&wgpu::RequestAdapterOptions {
                 power_preference: wgpu::PowerPreference::HighPerformance,
                 compatible_surface,
                 ..Default::default()
             })
-            .await?;
+            .await?)
+    }
+
+    pub async fn with_adapter(instance: wgpu::Instance, adapter: wgpu::Adapter) -> Result<Self, GpuSetupError> {
         let required_limits = wgpu::Limits {
             max_texture_dimension_2d: adapter.limits().max_texture_dimension_2d,
             ..wgpu::Limits::default()

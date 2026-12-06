@@ -103,6 +103,7 @@ mod frame_clock;
 mod frame_stats;
 mod gas_plans;
 mod geometry_atom;
+mod graphics_backend;
 mod grid_step;
 mod heavy_atom_graph;
 mod hill_formula;

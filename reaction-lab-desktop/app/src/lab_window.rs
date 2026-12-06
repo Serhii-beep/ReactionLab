@@ -8,7 +8,7 @@ use accesskit_winit::Adapter;
 use reaction_lab_render::glam::DVec2;
 use reaction_lab_render::{
     BenchArea, BenchCamera, BenchClick, BenchRenderer, BenchScene, ClickTracker, FixedStep, FrameOutcome, GpuContext,
-    Look, MouseButton, QualityGovernor, SceneSurface, ThemeColors, wgpu,
+    Look, MouseButton, QualityGovernor, SceneSurface, ThemeColors,
 };
 use reaction_lab_ui::{DesignTokens, Ui, UiBackdrop, UiRect, UiSettings};
 use winit::dpi::{LogicalPosition, LogicalSize, PhysicalPosition, PhysicalSize};
@@ -31,6 +31,7 @@ use crate::conditions_sheet_view::ConditionsSheetView;
 use crate::energy_diagram_view::EnergyDiagramView;
 use crate::frame_clock::FrameClock;
 use crate::frame_stats::FrameStats;
+use crate::graphics_backend::GraphicsBackend;
 use crate::hovered_unit::HoveredUnit;
 use crate::hud_placement::HudPlacement;
 use crate::lab::Lab;
@@ -109,10 +110,7 @@ impl LabWindow {
         );
         let window = Arc::new(event_loop.create_window(attributes)?);
         let access = Adapter::with_event_loop_proxy(event_loop, &window, proxy.clone());
-        let display = Box::new(event_loop.owned_display_handle());
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_with_display_handle_from_env(display));
-        let surface = instance.create_surface(Arc::clone(&window))?;
-        let gpu = pollster::block_on(GpuContext::new(instance, Some(&surface)))?;
+        let (gpu, surface) = GraphicsBackend::connect(event_loop, &window)?;
         let size = window.inner_size();
         let scene_surface = SceneSurface::new(surface, &gpu, size.width, size.height)?;
         let quality_governor = QualityGovernor::default();

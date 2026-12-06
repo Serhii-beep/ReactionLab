@@ -75,7 +75,7 @@ impl QualityGovernor {
     const TARGET_INTERVAL_SECONDS: f64 = 1.0 / 60.0;
     const MISSED_FACTOR: f64 = 1.5;
     const WINDOW_SECONDS: f64 = 1.0;
-    const MIN_FRAMES_PER_WINDOW: u32 = 20;
+    const MIN_FRAMES_PER_WINDOW: u32 = 4;
     const STEP_DOWN_MISSED_RATIO: f64 = 0.2;
     const STEP_UP_MISSED_RATIO: f64 = 0.02;
     const INITIAL_PATIENCE_WINDOWS: f64 = 5.0;

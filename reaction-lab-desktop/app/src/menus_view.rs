@@ -74,7 +74,7 @@ impl MenusView {
         Element::container()
             .absolute()
             .inset(Some(trigger.bottom() + Self::OFFSET), None, None, Some(trigger.left))
-            .width(trigger.width)
+            .min_width(trigger.width)
             .column()
             .padding(DesignTokens::SPACE_1)
             .border_width(1.0, 1.0, 1.0, 1.0)
