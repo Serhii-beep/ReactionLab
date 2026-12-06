@@ -26,6 +26,50 @@
             "title": "The catalog can't be reached",
             "detail": "Search, details and reactions come back as soon as it answers."
         },
+        "update": {
+            "availableTitle": "Update available",
+            "availableDetail": "ReactionLab {version} is ready to install.",
+            "install": "Install",
+            "later": "Later",
+            "downloadingTitle": "Downloading the update",
+            "downloadingDetail": "{received} of {total} MB",
+            "hide": "Hide",
+            "readyTitle": "Update ready",
+            "readyDetail": "Restart to finish installing {version}. Restarting clears the bench.",
+            "restart": "Restart",
+            "failedTitle": "The update didn't download",
+            "failedDetail": "ReactionLab will try again later.",
+            "retry": "Try again",
+            "dismiss": "Dismiss"
+        },
+        "about": {
+            "label": "About ReactionLab",
+            "title": "ReactionLab",
+            "version": "Version {version}",
+            "close": "Close",
+            "updates": "Updates",
+            "current": "You have the latest version.",
+            "checkedNow": "Checked just now",
+            "checkedMinutes": "Checked {minutes, plural, one {# minute} other {# minutes}} ago",
+            "checkedHours": "Checked {hours, plural, one {# hour} other {# hours}} ago",
+            "check": "Check for updates",
+            "checking": "Checking for updates",
+            "available": "Version {version} is available.",
+            "size": "{megabytes} MB download",
+            "downloading": "Downloading {version}",
+            "ready": "Version {version} is ready. Restart to finish installing.",
+            "failed": "The update didn't download.",
+            "checkFailed": "ReactionLab couldn't check for updates.",
+            "offline": "Updates can't be checked while you're offline.",
+            "managed": "Your organization updates ReactionLab on this computer.",
+            "notInstalled": "This build doesn't update itself.",
+            "license": "License",
+            "licenseText": "ReactionLab is open source under the MIT License.",
+            "source": "Source code",
+            "notices": "Third-party notices",
+            "noticesText": "ReactionLab is built with fonts, libraries and the .NET runtime from other projects, each under its own license.",
+            "openNotices": "Open notices"
+        },
         "errors": {
             "unexpected": "Something went wrong",
             "unexpectedDetail": "Unexpected error occurred."
@@ -104,7 +148,11 @@
             "molecules": "My molecules",
             "actions": "Actions",
             "build": "Build a molecule",
-            "conditions": "Set the temperature and pressure"
+            "conditions": "Set the temperature and pressure",
+            "about": "About ReactionLab",
+            "aboutTerms": "about version license notices",
+            "checkUpdates": "Check for updates",
+            "updateTerms": "update upgrade"
         },
         "table": {
             "label": "Periodic table",

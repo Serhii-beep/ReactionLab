@@ -228,15 +228,24 @@ impl PaletteView {
                         )),
                 )
                 .child(name(&element.name)),
-            PaletteChoice::Build | PaletteChoice::Conditions => Element::container()
-                .row()
-                .gap(DesignTokens::SPACE_2)
-                .min_width_zero()
-                .child(Element::icon(IconMark::new(
-                    if option.choice == PaletteChoice::Build { IconName::Hexagon } else { IconName::Thermometer },
-                    14.0,
-                )))
-                .child(name(&option.label)),
+            PaletteChoice::Build
+            | PaletteChoice::Conditions
+            | PaletteChoice::AppAbout
+            | PaletteChoice::CheckForUpdates => {
+                let icon = match option.choice {
+                    PaletteChoice::Build => IconName::Hexagon,
+                    PaletteChoice::Conditions => IconName::Thermometer,
+                    PaletteChoice::AppAbout => IconName::Info,
+                    _ => IconName::RefreshCw,
+                };
+
+                Element::container()
+                    .row()
+                    .gap(DesignTokens::SPACE_2)
+                    .min_width_zero()
+                    .child(Element::icon(IconMark::new(icon, 14.0)))
+                    .child(name(&option.label))
+            }
             PaletteChoice::Reaction(reaction) => ChemEquationView::build(
                 style,
                 reaction,

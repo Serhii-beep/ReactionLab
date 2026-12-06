@@ -2,6 +2,7 @@ use reaction_lab_ui::accesskit::Role;
 use reaction_lab_ui::{DesignTokens, Element, ElementKey, IconName, LiveRegion, Paint};
 
 use crate::about_sheet_view::AboutSheetView;
+use crate::app_about_sheet_view::AppAboutSheetView;
 use crate::bench_bar_view::BenchBarView;
 use crate::builder_hud_view::BuilderHudView;
 use crate::builder_overlay_view::BuilderOverlayView;
@@ -52,8 +53,11 @@ impl LabView {
         }
 
         let colors = &style.colors;
-        let inset_right =
-            if lab.about_open || lab.conditions_open { DesignTokens::SHEET_INLINE_SIZE.min(frame.width) } else { 0.0 };
+        let inset_right = if lab.about_open || lab.app_about_open || lab.conditions_open {
+            DesignTokens::SHEET_INLINE_SIZE.min(frame.width)
+        } else {
+            0.0
+        };
         let viewport = if lab.builder_active() {
             Element::container()
                 .key(Self::key())
@@ -116,6 +120,8 @@ impl LabView {
         };
         let sheet = if lab.about_open {
             Some(AboutSheetView::build(style, lab))
+        } else if lab.app_about_open {
+            Some(AppAboutSheetView::build(style, lab))
         } else if lab.table_open {
             Some(PeriodicTableView::build(style, lab, frame.width < Self::PORTRAIT_WIDTH))
         } else if lab.reactions_open {

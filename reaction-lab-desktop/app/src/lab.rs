@@ -15,6 +15,7 @@ use crate::bench_prediction::BenchPrediction;
 use crate::bench_units::BenchUnits;
 use crate::builder_status::BuilderStatus;
 use crate::builder_target::BuilderTarget;
+use crate::button_variant::ButtonVariant;
 use crate::catalog::Catalog;
 use crate::catalog_event::CatalogEvent;
 use crate::catalog_reply::CatalogReply;
@@ -22,6 +23,7 @@ use crate::conditions_analysis::ConditionsAnalysis;
 use crate::conditions_fix_kind::ConditionsFixKind;
 use crate::conditions_format::ConditionsFormat;
 use crate::cursor_page::CursorPage;
+use crate::decimal_format::DecimalFormat;
 use crate::element_summary::ElementSummary;
 use crate::engine::Engine;
 use crate::engine_reply::EngineReply;
@@ -58,8 +60,17 @@ use crate::select_menu::SelectMenu;
 use crate::substance_listing::SubstanceListing;
 use crate::substance_summary::SubstanceSummary;
 use crate::theme_choice::ThemeChoice;
+use crate::third_party_notices::ThirdPartyNotices;
+use crate::toast::Toast;
+use crate::toast_action::ToastAction;
 use crate::toast_tone::ToastTone;
 use crate::toasts::Toasts;
+use crate::update_check_kind::UpdateCheckKind;
+use crate::update_offer::UpdateOffer;
+use crate::update_reply::UpdateReply;
+use crate::update_state::UpdateState;
+use crate::update_support::UpdateSupport;
+use crate::updates::Updates;
 use crate::user_molecules::UserMolecules;
 use crate::workspace::Workspace;
 use crate::workspace_item::WorkspaceItem;
@@ -80,6 +91,8 @@ pub(crate) struct Lab {
     pub(crate) molecules: UserMolecules,
     pub(crate) builder_hovered: Option<BuilderTarget>,
     pub(crate) toasts: Toasts,
+    pub(crate) updates: Updates,
+    pub(crate) app_about_open: bool,
     pub(crate) palette_open: bool,
     pub(crate) palette_query: String,
     pub(crate) palette_active: Option<usize>,
@@ -110,6 +123,8 @@ pub(crate) struct Lab {
     announced_reactions: String,
     catalog_notice: Option<u64>,
     offline_notice: Option<u64>,
+    update_notice: Option<u64>,
+    update_notice_hidden: bool,
     scene_requests: Vec<SceneRequest>,
     settings: LabSettings,
     revision: u64,
@@ -121,6 +136,9 @@ impl Lab {
     const ELEMENT_LIMIT: usize = 3;
     const REACTION_LIMIT: usize = 3;
     const MOLECULE_LIMIT: usize = 5;
+    const SOURCE_CODE_URL: &str = "https://github.com/Serhii-beep/ReactionLab";
+    const BYTES_PER_MEGABYTE: f64 = 1024.0 * 1024.0;
+    const SECONDS_PER_MINUTE: u64 = 60;
 
     pub(crate) fn new(proxy: &EventLoopProxy<AppEvent>) -> Self {
         let settings = LabSettings::load();
@@ -146,6 +164,8 @@ impl Lab {
             molecules: UserMolecules::load(),
             builder_hovered: None,
             toasts: Toasts::new(),
+            updates: Updates::start(proxy),
+            app_about_open: false,
             palette_open: false,
             palette_query: String::new(),
             palette_active: None,
@@ -176,6 +196,8 @@ impl Lab {
             announced_reactions: String::new(),
             catalog_notice: None,
             offline_notice: None,
+            update_notice: None,
+            update_notice_hidden: false,
             scene_requests: Vec::new(),
             settings,
             revision: 0,
@@ -446,6 +468,28 @@ impl Lab {
             .map(|(choice, label)| PaletteOption { label, group: actions.clone(), choice }),
         );
 
+        if !needle.is_empty() {
+            let updatable = self.updates.support() == UpdateSupport::Updatable;
+
+            options.extend(
+                [
+                    (PaletteChoice::AppAbout, self.text("lab.palette.about"), self.text("lab.palette.aboutTerms")),
+                    (
+                        PaletteChoice::CheckForUpdates,
+                        self.text("lab.palette.checkUpdates"),
+                        self.text("lab.palette.updateTerms"),
+                    ),
+                ]
+                .into_iter()
+                .filter(|(choice, _, _)| updatable || *choice != PaletteChoice::CheckForUpdates)
+                .filter(|(_, label, terms)| {
+                    label.to_lowercase().contains(&needle)
+                        || terms.to_lowercase().split_whitespace().any(|term| term.starts_with(&needle))
+                })
+                .map(|(choice, label, _)| PaletteOption { label, group: actions.clone(), choice }),
+            );
+        }
+
         options.extend(self.palette_listing.items().iter().take(Self::SUBSTANCE_LIMIT).map(|substance| {
             PaletteOption {
                 label: format!("{} {}", substance.formula, substance.name),
@@ -513,6 +557,8 @@ impl Lab {
             self.toasts.next_deadline(),
             self.analysis.next_deadline(),
             self.builder.catalog.next_deadline(),
+            self.updates.next_deadline(),
+            self.checked_label_due(),
         ]
         .into_iter()
         .flatten()
@@ -529,6 +575,13 @@ impl Lab {
         }
 
         self.catalog.tick(now);
+
+        if self.updates.tick(now, self.catalog.offline()) {
+            self.notice_updates();
+            changed = true;
+        }
+
+        changed |= self.checked_label_due().is_some_and(|due| due <= now);
         changed |= self.analysis.tick(&mut self.engine, now);
 
         if self.builder.catalog.next_deadline().is_some_and(|due| due <= now) {
@@ -555,6 +608,22 @@ impl Lab {
         self.catalog.receive(reply);
         self.drain_catalog();
         self.settle();
+    }
+
+    pub(crate) fn receive_update(&mut self, reply: UpdateReply) {
+        let offered = matches!(reply, UpdateReply::Checked(Ok(Some(_))));
+        let before = std::mem::discriminant(self.updates.state());
+
+        if !self.updates.receive(reply) {
+            return;
+        }
+
+        if offered || std::mem::discriminant(self.updates.state()) != before {
+            self.update_notice_hidden = false;
+        }
+
+        self.notice_updates();
+        self.revision += 1;
     }
 
     pub(crate) fn receive_engine(&mut self, reply: EngineReply) {
@@ -713,7 +782,14 @@ impl Lab {
                 }
             }
             LabMessage::Deselect => self.requested_selection = None,
-            LabMessage::DismissToast(id) => self.toasts.dismiss(id),
+            LabMessage::DismissToast(id) => {
+                if self.update_notice == Some(id) {
+                    self.update_notice = None;
+                    self.update_notice_hidden = true;
+                }
+
+                self.toasts.dismiss(id);
+            }
             LabMessage::Dismiss => self.dismiss(),
             LabMessage::RemoveSelected => {
                 if let Some(substance_id) = self.selected_id().map(str::to_string) {
@@ -849,10 +925,35 @@ impl Lab {
                     Some(if self.energy_diagram_open() { "closed" } else { "open" }.to_string());
                 self.settings.save();
             }
+            LabMessage::CloseAppAbout => self.app_about_open = false,
+            LabMessage::CheckForUpdates => {
+                self.update_notice_hidden = false;
+                self.updates.check(UpdateCheckKind::Manual);
+            }
+            LabMessage::InstallUpdate => {
+                self.update_notice_hidden = false;
+                self.updates.install();
+            }
+            LabMessage::RestartToUpdate => self.updates.restart(),
+            LabMessage::OpenNotices => {
+                if let Some(notices) = ThirdPartyNotices::path() {
+                    drop(open::that_detached(notices));
+                }
+            }
+            LabMessage::OpenSourceCode => drop(open::that_detached(Self::SOURCE_CODE_URL)),
         }
 
+        self.notice_updates();
         self.drain_catalog();
         self.settle();
+    }
+
+    pub(crate) fn checked_minutes(&self) -> Option<u64> {
+        self.updates.checked_at().map(|checked_at| checked_at.elapsed().as_secs() / Self::SECONDS_PER_MINUTE)
+    }
+
+    pub(crate) fn megabytes(&self, bytes: u64) -> String {
+        DecimalFormat::format(bytes as f64 / Self::BYTES_PER_MEGABYTE, 1, 1, self.language())
     }
 
     pub(crate) fn hud_unit_id(&self) -> Option<String> {
@@ -935,6 +1036,16 @@ impl Lab {
                 self.close_palette();
                 self.open_conditions();
             }
+            PaletteChoice::AppAbout => {
+                self.close_palette();
+                self.open_app_about();
+            }
+            PaletteChoice::CheckForUpdates => {
+                self.close_palette();
+                self.open_app_about();
+                self.update_notice_hidden = false;
+                self.updates.check(UpdateCheckKind::Manual);
+            }
         }
     }
 
@@ -945,6 +1056,7 @@ impl Lab {
 
         self.reactions_open = false;
         self.about_open = false;
+        self.app_about_open = false;
         self.close_conditions();
         self.table_open = true;
     }
@@ -952,6 +1064,7 @@ impl Lab {
     fn open_reactions(&mut self) {
         self.table_open = false;
         self.about_open = false;
+        self.app_about_open = false;
         self.close_conditions();
         self.reactions_open = true;
     }
@@ -960,14 +1073,24 @@ impl Lab {
         self.about_substance_id = Some(substance_id);
         self.reactions_open = false;
         self.table_open = false;
+        self.app_about_open = false;
         self.close_conditions();
         self.about_open = true;
+    }
+
+    fn open_app_about(&mut self) {
+        self.reactions_open = false;
+        self.table_open = false;
+        self.about_open = false;
+        self.close_conditions();
+        self.app_about_open = true;
     }
 
     fn open_conditions(&mut self) {
         self.reactions_open = false;
         self.table_open = false;
         self.about_open = false;
+        self.app_about_open = false;
         self.conditions_open = true;
     }
 
@@ -983,6 +1106,7 @@ impl Lab {
         self.reactions_open = false;
         self.table_open = false;
         self.about_open = false;
+        self.app_about_open = false;
         self.close_conditions();
         self.language_menu_open = false;
         self.theme_menu_open = false;
@@ -1042,6 +1166,7 @@ impl Lab {
         self.reactions_open = false;
         self.table_open = false;
         self.about_open = false;
+        self.app_about_open = false;
         self.close_conditions();
         self.run.prepare(&reaction, self.conditions, self.reduced_motion);
 
@@ -1286,11 +1411,112 @@ impl Lab {
         }
     }
 
+    fn notice_updates(&mut self) {
+        let toast = if self.update_notice_hidden { None } else { self.update_toast() };
+
+        match toast {
+            Some(toast) => self.update_notice = Some(self.toasts.put(self.update_notice, toast)),
+            None => {
+                if let Some(notice) = self.update_notice.take() {
+                    self.toasts.dismiss(notice);
+                }
+            }
+        }
+    }
+
+    fn update_toast(&self) -> Option<Toast> {
+        let version = |offer: &UpdateOffer| [("version", offer.version.clone().into())];
+
+        match self.updates.state() {
+            UpdateState::Available(offer) => Some(
+                Toast::notice(
+                    ToastTone::Info,
+                    self.text("app.update.availableTitle"),
+                    Some(self.format("app.update.availableDetail", &version(offer))),
+                )
+                .with_action(ToastAction {
+                    name: "install",
+                    label: self.text("app.update.install"),
+                    variant: ButtonVariant::Primary,
+                    message: LabMessage::InstallUpdate,
+                })
+                .with_dismiss_label(self.text("app.update.later")),
+            ),
+            UpdateState::Downloading { offer, received_bytes } => {
+                let total = offer.download_bytes.max(*received_bytes).max(1);
+
+                Some(
+                    Toast::notice(
+                        ToastTone::Info,
+                        self.text("app.update.downloadingTitle"),
+                        Some(self.format(
+                            "app.update.downloadingDetail",
+                            &[
+                                ("received", self.megabytes(*received_bytes).into()),
+                                ("total", self.megabytes(total).into()),
+                            ],
+                        )),
+                    )
+                    .with_progress(*received_bytes as f32 / total as f32)
+                    .with_dismiss_label(self.text("app.update.hide")),
+                )
+            }
+            UpdateState::Ready(offer) => Some(
+                Toast::notice(
+                    ToastTone::Success,
+                    self.text("app.update.readyTitle"),
+                    Some(self.format("app.update.readyDetail", &version(offer))),
+                )
+                .with_action(ToastAction {
+                    name: "restart",
+                    label: self.text("app.update.restart"),
+                    variant: ButtonVariant::Primary,
+                    message: LabMessage::RestartToUpdate,
+                })
+                .with_dismiss_label(self.text("app.update.later")),
+            ),
+            UpdateState::Restarting(offer) => Some(
+                Toast::notice(
+                    ToastTone::Success,
+                    self.text("app.update.readyTitle"),
+                    Some(self.format("app.update.readyDetail", &version(offer))),
+                )
+                .with_dismiss_label(self.text("app.update.later")),
+            ),
+            UpdateState::DownloadFailed(_) => Some(
+                Toast::notice(
+                    ToastTone::Warning,
+                    self.text("app.update.failedTitle"),
+                    Some(self.text("app.update.failedDetail")),
+                )
+                .with_action(ToastAction {
+                    name: "retry",
+                    label: self.text("app.update.retry"),
+                    variant: ButtonVariant::Secondary,
+                    message: LabMessage::InstallUpdate,
+                })
+                .with_dismiss_label(self.text("app.update.dismiss")),
+            ),
+            UpdateState::Idle | UpdateState::Current | UpdateState::CheckFailed => None,
+        }
+    }
+
+    fn checked_label_due(&self) -> Option<Instant> {
+        if !self.app_about_open || !matches!(self.updates.state(), UpdateState::Current) {
+            return None;
+        }
+
+        let checked_at = self.updates.checked_at()?;
+        let minutes = checked_at.elapsed().as_secs() / Self::SECONDS_PER_MINUTE;
+
+        Some(checked_at + Duration::from_secs((minutes + 1) * Self::SECONDS_PER_MINUTE))
+    }
+
     fn notice_catalog(&mut self) {
         let offline = self.catalog.offline();
 
         if offline {
-            if self.offline_notice.is_none() {
+            if !self.offline_notice.is_some_and(|notice| self.toasts.contains(notice)) {
                 self.offline_notice = Some(self.toasts.show(
                     ToastTone::Warning,
                     self.text("app.offline.title"),
@@ -1304,7 +1530,7 @@ impl Lab {
         }
 
         if self.catalog.failed() && !offline {
-            if self.catalog_notice.is_none() {
+            if !self.catalog_notice.is_some_and(|notice| self.toasts.contains(notice)) {
                 self.catalog_notice = Some(self.toasts.show(
                     ToastTone::Warning,
                     self.text("app.catalogUnavailable.title"),
@@ -1394,6 +1620,7 @@ impl Lab {
         self.reactions_open = false;
         self.table_open = false;
         self.about_open = false;
+        self.app_about_open = false;
         self.close_conditions();
         self.palette_open = false;
         self.builder.open = true;

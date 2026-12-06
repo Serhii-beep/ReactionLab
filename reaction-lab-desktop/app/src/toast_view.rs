@@ -1,6 +1,6 @@
 use reaction_lab_ui::accesskit::Role;
-use reaction_lab_ui::taffy::AlignItems;
-use reaction_lab_ui::{Border, DesignTokens, Element, IconMark, IconName, LiveRegion, Paint, TextBlock};
+use reaction_lab_ui::taffy::{AlignItems, AlignSelf};
+use reaction_lab_ui::{Border, DesignTokens, Element, ElementKey, IconMark, IconName, LiveRegion, Paint, TextBlock};
 
 use crate::buttons::Buttons;
 use crate::control_size::ControlSize;
@@ -15,6 +15,7 @@ pub(crate) struct ToastView;
 impl ToastView {
     const ACCENT_WIDTH: f32 = 3.0;
     const BORDER_WIDTH: f32 = 1.0;
+    const PROGRESS_HEIGHT: f32 = 4.0;
 
     pub(crate) fn build(style: &ShellStyle, lab: &Lab, window_width: f32) -> Option<Element<LabMessage>> {
         if lab.toasts.items().is_empty() {
@@ -104,14 +105,46 @@ impl ToastView {
                                 style.sans(DesignTokens::TEXT_SM, 1.5).color(colors.text_secondary),
                             ))
                             .margin_sides(DesignTokens::SPACE_1, 0.0, 0.0, 0.0)
+                        }))
+                        .maybe(toast.progress.map(|progress| {
+                            Element::container()
+                                .key(ElementKey::named("toast-progress").indexed(toast.id as usize))
+                                .height(Self::PROGRESS_HEIGHT)
+                                .margin_sides(DesignTokens::SPACE_2, 0.0, 0.0, 0.0)
+                                .radius(DesignTokens::RADIUS_FULL)
+                                .background(colors.border_default)
+                                .clip()
+                                .role(Role::ProgressIndicator)
+                                .label(toast.title.clone())
+                                .numeric(f64::from(progress) * 100.0, 0.0, 100.0, 1.0)
+                                .child(
+                                    Element::container()
+                                        .width_percent(progress)
+                                        .fill_height()
+                                        .radius(DesignTokens::RADIUS_FULL)
+                                        .background(tone),
+                                )
+                        }))
+                        .maybe(toast.action.as_ref().map(|action| {
+                            Buttons::text(
+                                style,
+                                ElementKey::named("toast-action").indexed(toast.id as usize).child(action.name),
+                                action.variant,
+                                ControlSize::Small,
+                                &action.label,
+                                None,
+                                action.message.clone(),
+                            )
+                            .align_self(AlignSelf::FLEX_START)
+                            .margin_sides(DesignTokens::SPACE_2, 0.0, 0.0, 0.0)
                         })),
                 )
                 .child(Buttons::icon(
                     style,
-                    reaction_lab_ui::ElementKey::named("toast").indexed(toast.id as usize),
+                    ElementKey::named("toast").indexed(toast.id as usize),
                     ControlSize::Small,
                     IconName::X,
-                    &lab.text("lab.reactions.close"),
+                    &toast.dismiss_label.clone().unwrap_or_else(|| lab.text("lab.reactions.close")),
                     LabMessage::DismissToast(toast.id),
                 ))
         });

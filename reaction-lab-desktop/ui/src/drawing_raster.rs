@@ -1,5 +1,6 @@
 use tiny_skia::{
-    Color, FillRule, LineCap, LineJoin, Mask, Paint, Path, PathBuilder, Pixmap, Stroke, StrokeDash, Transform,
+    Color, FillRule, FilterQuality, LineCap, LineJoin, Mask, Paint, Path, PathBuilder, Pixmap, PixmapPaint, PixmapRef,
+    Stroke, StrokeDash, Transform,
 };
 
 use crate::drawing::Drawing;
@@ -18,6 +19,22 @@ impl DrawingRaster {
             vertical: (height as f32 - 2.0 * margin) / drawing.view_height.max(f32::EPSILON),
             unit,
         };
+
+        if let Some(bitmap) = &drawing.bitmap
+            && let Some(source) = PixmapRef::from_bytes(&bitmap.premultiplied, bitmap.width, bitmap.height)
+        {
+            let paint = PixmapPaint { quality: FilterQuality::Bicubic, ..PixmapPaint::default() };
+            let scale = Transform::from_row(
+                place.horizontal * drawing.view_width / bitmap.width as f32,
+                0.0,
+                0.0,
+                place.vertical * drawing.view_height / bitmap.height as f32,
+                margin,
+                margin,
+            );
+
+            pixmap.draw_pixmap(0, 0, source, &paint, scale, None);
+        }
 
         for shape in &drawing.shapes {
             let Some(path) = place.path_of(&shape.steps) else {

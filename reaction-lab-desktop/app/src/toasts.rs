@@ -21,26 +21,26 @@ impl Toasts {
     }
 
     pub(crate) fn show(&mut self, tone: ToastTone, title: String, detail: Option<String>, sticky: bool) -> u64 {
-        self.last_id += 1;
-
         let transient = tone != ToastTone::Danger && !sticky;
-        let toast = Toast {
-            id: self.last_id,
-            tone,
-            title,
-            detail,
-            expires_at: transient.then(|| Instant::now() + Duration::from_secs(Self::LIFETIME_SECONDS)),
-        };
+        let expires_at = transient.then(|| Instant::now() + Duration::from_secs(Self::LIFETIME_SECONDS));
 
-        if self.items.len() + 1 > Self::MAX_VISIBLE {
-            let discarded = self.items.iter().position(|item| item.expires_at.is_some()).unwrap_or(0);
+        self.push(Toast { expires_at, ..Toast::notice(tone, title, detail) })
+    }
 
-            self.items.remove(discarded);
+    pub(crate) fn put(&mut self, existing: Option<u64>, toast: Toast) -> u64 {
+        if let Some(slot) = existing.and_then(|id| self.items.iter_mut().find(|item| item.id == id)) {
+            let id = slot.id;
+
+            *slot = Toast { id, expires_at: None, ..toast };
+
+            return id;
         }
 
-        self.items.push(toast);
+        self.push(Toast { expires_at: None, ..toast })
+    }
 
-        self.last_id
+    pub(crate) fn contains(&self, id: u64) -> bool {
+        self.items.iter().any(|item| item.id == id)
     }
 
     pub(crate) fn dismiss(&mut self, id: u64) {
@@ -57,5 +57,19 @@ impl Toasts {
         self.items.retain(|item| item.expires_at.is_none_or(|due| due > now));
 
         self.items.len() != before
+    }
+
+    fn push(&mut self, toast: Toast) -> u64 {
+        self.last_id += 1;
+
+        if self.items.len() + 1 > Self::MAX_VISIBLE {
+            let discarded = self.items.iter().position(|item| item.expires_at.is_some()).unwrap_or(0);
+
+            self.items.remove(discarded);
+        }
+
+        self.items.push(Toast { id: self.last_id, ..toast });
+
+        self.last_id
     }
 }

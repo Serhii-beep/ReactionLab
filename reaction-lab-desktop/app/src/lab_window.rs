@@ -18,6 +18,7 @@ use winit::keyboard::{Key, ModifiersState, NamedKey};
 use winit::window::{CursorIcon, Theme, Window};
 
 use crate::app_event::AppEvent;
+use crate::app_icon::AppIcon;
 use crate::bench_bar_view::BenchBarView;
 use crate::bench_units::BenchUnits;
 use crate::builder_hud_view::BuilderHudView;
@@ -100,10 +101,12 @@ impl LabWindow {
     const TITLE: &str = "ReactionLab";
 
     pub fn open(event_loop: &ActiveEventLoop, proxy: &EventLoopProxy<AppEvent>) -> Result<Self, Box<dyn Error>> {
-        let attributes = Window::default_attributes()
-            .with_title(Self::TITLE)
-            .with_inner_size(LogicalSize::new(1280.0, 800.0))
-            .with_visible(false);
+        let attributes = AppIcon::decorate(
+            Window::default_attributes()
+                .with_title(Self::TITLE)
+                .with_inner_size(LogicalSize::new(1280.0, 800.0))
+                .with_visible(false),
+        );
         let window = Arc::new(event_loop.create_window(attributes)?);
         let access = Adapter::with_event_loop_proxy(event_loop, &window, proxy.clone());
         let display = Box::new(event_loop.owned_display_handle());
@@ -188,6 +191,10 @@ impl LabWindow {
         self.lab.next_deadline()
     }
 
+    pub fn quit_requested(&self) -> bool {
+        self.lab.updates.applying()
+    }
+
     pub fn tick(&mut self, now: Instant) {
         if self.lab.tick(now) {
             self.after_lab_change();
@@ -202,6 +209,10 @@ impl LabWindow {
             }
             AppEvent::Engine(reply) => {
                 self.lab.receive_engine(reply);
+                self.after_lab_change();
+            }
+            AppEvent::Update(reply) => {
+                self.lab.receive_update(reply);
                 self.after_lab_change();
             }
             AppEvent::Access(event) => match event.window_event {

@@ -1,5 +1,5 @@
 use zbus::blocking::Connection;
-use zbus::zvariant::OwnedValue;
+use zbus::zvariant::{OwnedValue, Value};
 
 pub(crate) struct PortalTheme;
 
@@ -49,8 +49,7 @@ impl PortalTheme {
             )
             .ok()?;
         let outer: OwnedValue = reply.body().deserialize().ok()?;
-        let inner = OwnedValue::try_from(outer).ok()?;
 
-        u32::try_from(inner).ok()
+        Value::from(outer).downcast::<u32>().ok()
     }
 }

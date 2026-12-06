@@ -1,0 +1,148 @@
+name: Desktop release
+
+on:
+  push:
+    tags: ['desktop-v*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-release
+  cancel-in-progress: false
+
+jobs:
+  package:
+    name: Package (${{ matrix.runtime }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        include:
+          - os: windows-latest
+            runtime: win-x64
+            channel: win
+          - os: ubuntu-22.04
+            runtime: linux-x64
+            channel: linux
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+      
+      - name: Install the pinned toolchain
+        working-directory: reaction-lab-desktop
+        run: rustup toolchain install
+      
+      - name: Cache Cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: reaction-lab-desktop
+      
+      - name: Set up .NET
+        uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+      
+      - name: Install cargo-about and vpk
+        run: |
+          cargo install cargo-about --version 0.9.3 --features cli --locked
+          dotnet tool install --global vpk --version 1.2.161
+          Add-Content $env:GITHUB_PATH (Join-Path $HOME '.dotnet/tools')
+      
+      - name: Read the version
+        id: version
+        working-directory: reaction-lab-desktop
+        run: |
+          $metadata = cargo metadata --format-version 1 --no-deps | ConvertFrom-Json
+          $version = ($metadata.packages | Where-Object name -eq 'reaction-lab').version
+
+          if ('${{ github.ref_name }}' -ne "desktop-v$version") {
+            throw "The tag ${{ github.ref_name }} doesn't match the app's version, $version."
+          }
+
+          "value=$version" >> $env:GITHUB_OUTPUT
+      
+      - name: Build and stage
+        run: ./reaction-lab-desktop/packaging/stage-release.ps1 -Runtime ${{ matrix.runtime }} -Stage stage
+      
+      - name: Download the last release
+        run: vpk download github --repoUrl '${{ github.server_url }}/${{ github.repository }}' --token '${{ github.token }}' --channel ${{ matrix.channel }} --outputDir releases
+      
+      - name: Pack for Windows
+        if: matrix.runtime == 'win-x64'
+        run: >
+          vpk pack --runtime win-x64 --channel win --packId ReactionLab --packVersion ${{ steps.version.outputs.value }}
+          --packDir stage --mainExe reaction-lab.exe --packTitle ReactionLab --packAuthors ReactionLab
+          --icon reaction-lab-desktop/app/assets/app-icon.ico --splashImage reaction-lab-desktop/packaging/setup-splash.png
+          --splashProgressColor '#00c2c7' --shortcuts StartMenuRoot --msi --instLocation PerMachine --outputDir releases
+      
+      - name: Install the AppImage tools
+        if: matrix.runtime == 'linux-x64'
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends squashfs-tools
+      
+      - name: Pack for Linux
+        if: matrix.runtime == 'linux-x64'
+        run: >
+          vpk pack --runtime linux-x64 --channel linux --packId ReactionLab --packVersion ${{ steps.version.outputs.value }}
+          --packDir stage --mainExe reaction-lab --packTitle ReactionLab --packAuthors ReactionLab
+          --icon reaction-lab-desktop/packaging/app-icon.png --categories 'Education;Science' --delta None --outputDir releases
+      
+      - name: Upload the packages
+        uses: actions/upload-artifact@v7
+        with:
+          name: packages-${{ matrix.channel }}
+          path: releases
+          if-no-files-found: error
+  
+  publish:
+    name: Publish
+    needs: package
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout the feed's public key
+        uses: actions/checkout@v7
+        with:
+          path: source
+          sparse-checkout: reaction-lab-desktop/app/release-feed.pub
+          sparse-checkout-cone-mode: false
+      
+      - name: Download the packages
+        uses: actions/download-artifact@v8
+        with:
+          path: releases
+          pattern: packages-*
+          merge-multiple: true
+      
+      - name: Sign the release feeds
+        env:
+          RELEASE_FEED_KEY: ${{ secrets.RELEASE_FEED_KEY }}
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends minisign
+          key="$RUNNER_TEMP/release-feed.key"
+          printf '%s\n' "$RELEASE_FEED_KEY" > "$key"
+
+          for feed in releases/releases.*.json; do
+            minisign -S -s "$key" -m "$feed"
+            minisign -V -p source/reaction-lab-desktop/app/release-feed.pub -m "$feed"
+          done
+
+          rm "$key"
+      
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mapfile -t packages < <(jq -r '.[].RelativeFileName' releases/assets.*.json | sed 's|^|releases/|')
+
+          gh release create '${{ github.ref_name }}' "${packages[@]}" releases/releases.*.json releases/releases.*.json.minisig \
+            --repo '${{ github.repository }}' \
+            --title "ReactionLab ${GITHUB_REF_NAME#desktop-v}" \
+            --notes 'Windows: ReactionLab-win-Setup.exe installs for your account, and ReactionLab-win.msi installs for every account on a computer. Linux: ReactionLab.AppImage. The builds are not signed yet, so Windows warns about an unknown publisher.' \
+            --latest

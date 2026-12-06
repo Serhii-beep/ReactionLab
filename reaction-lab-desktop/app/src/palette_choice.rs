@@ -11,6 +11,8 @@ pub(crate) enum PaletteChoice {
     Molecule(SavedMolecule),
     Build,
     Conditions,
+    AppAbout,
+    CheckForUpdates,
 }
 
 impl PaletteChoice {
@@ -22,6 +24,8 @@ impl PaletteChoice {
             Self::Molecule(molecule) => format!("molecule:{}", molecule.id),
             Self::Build => "action:build".to_string(),
             Self::Conditions => "action:conditions".to_string(),
+            Self::AppAbout => "action:about".to_string(),
+            Self::CheckForUpdates => "action:updates".to_string(),
         }
     }
 }

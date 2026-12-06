@@ -51,9 +51,13 @@ impl ApplicationHandler<AppEvent> for DesktopApp {
         }
     }
 
-    fn user_event(&mut self, _event_loop: &ActiveEventLoop, event: AppEvent) {
+    fn user_event(&mut self, event_loop: &ActiveEventLoop, event: AppEvent) {
         if let Some(lab_window) = self.lab_window.as_mut() {
             lab_window.user_event(event);
+
+            if lab_window.quit_requested() {
+                event_loop.exit();
+            }
         }
     }
 

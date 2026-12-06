@@ -4,8 +4,10 @@ mod about_sheet_view;
 mod answer_failure;
 mod answer_fetch;
 mod answer_topic;
+mod app_about_sheet_view;
 mod app_directories;
 mod app_event;
+mod app_icon;
 mod arrowhead_direction;
 mod atom_balls;
 mod badge_tone;
@@ -179,6 +181,7 @@ mod reaction_summary;
 mod reaction_timeline;
 mod reactions_sheet_view;
 mod readiness;
+mod release_feed_source;
 mod ring_layout;
 mod ring_placement;
 mod rotation_axis_description;
@@ -235,13 +238,24 @@ mod system_settings;
 mod temperature_chart;
 mod temperature_chart_view;
 mod theme_choice;
+mod third_party_notices;
 mod toast;
 mod toast_accent;
+mod toast_action;
 mod toast_tone;
 mod toast_view;
 mod toasts;
 mod ui_overlay;
 mod undo_history;
+mod update_check_kind;
+mod update_command;
+mod update_locator;
+mod update_offer;
+mod update_reply;
+mod update_state;
+mod update_support;
+mod update_worker;
+mod updates;
 mod user_molecules;
 mod valence_status;
 mod verdict_batch;
@@ -260,9 +274,19 @@ use std::process::ExitCode;
 
 use app_event::AppEvent;
 use desktop_app::DesktopApp;
+use update_locator::UpdateLocator;
+use velopack::VelopackApp;
 use winit::event_loop::EventLoop;
 
 fn main() -> ExitCode {
+    let mut velopack = VelopackApp::build();
+
+    if let Some(locator) = UpdateLocator::config() {
+        velopack = velopack.set_locator(locator);
+    }
+
+    velopack.run();
+
     match run() {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {

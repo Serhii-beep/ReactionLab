@@ -107,6 +107,11 @@ jobs:
         run: |
           npm run desktop-icons
           git diff --exit-code -- ../reaction-lab-desktop/ui/src/icon_name.rs
+      
+      - name: Desktop app icon
+        run: |
+          npm run desktop-app-icon
+          git diff --exit-code -- ../reaction-lab-desktop/app/assets ../reaction-lab-desktop/packaging
 
       - name: Publish the chemistry engine
         run: npm run chemistry

@@ -92,4 +92,10 @@ pub(crate) enum LabMessage {
     BuilderStepSelection(isize),
     BuilderLink,
     BuilderEscape,
+    CloseAppAbout,
+    CheckForUpdates,
+    InstallUpdate,
+    RestartToUpdate,
+    OpenNotices,
+    OpenSourceCode,
 }

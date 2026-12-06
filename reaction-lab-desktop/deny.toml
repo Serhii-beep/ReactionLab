@@ -73,7 +73,16 @@ ignore = [
     { id = "RUSTSEC-2026-0192", reason = "ttf-parser is unmaintained. It reads only the fonts the app bundles (fontdb's face list for cosmic-text) and draws the title of winit's Wayland window frame." },
     { id = "RUSTSEC-2026-0370", reason = "zvariant was merged into zbus 6. AccessKit's Linux backend (accesskit_unix 0.24) still uses zbus 5, and the portal theme read shares it." },
     { id = "RUSTSEC-2026-0371", reason = "zbus_names was merged into zbus 6. AccessKit's Linux backend (accesskit_unix 0.24) still uses zbus 5, and the portal theme read shares it." },
-    { id = "RUSTSEC-2026-0372", reason = "zvariant_derive was merged into zbus 6. AccessKit's Linux backend (accesskit_unix 0.24) still uses zbus 5, and the portal theme read shares it." }
+    { id = "RUSTSEC-2026-0372", reason = "zvariant_derive was merged into zbus 6. AccessKit's Linux backend (accesskit_unix 0.24) still uses zbus 5, and the portal theme read shares it." },
+    { id = "RUSTSEC-2024-0388", reason = "derivative is unmaintained. Velopack 1.2, its stable line, derives its defaults with it, and Velopack 1.3 drops it." },
+    { id = "RUSTSEC-2026-0367", reason = "zip 8 mishandles untrusted archives. Velopack 1.2, its stable line, pins zip 8. The app opens only packages it downloaded into the user's own folder after checking their SHA-256 against the signed release feed. Velopack 1.3 moves to zip 9." },
+    { id = "RUSTSEC-2026-0368", reason = "zip 8 mishandles untrusted archives. Velopack 1.2, its stable line, pins zip 8. The app opens only packages it downloaded into the user's own folder after checking their SHA-256 against the signed release feed. Velopack 1.3 moves to zip 9." },
+    { id = "RUSTSEC-2026-0369", reason = "zip 8 mishandles untrusted archives. Velopack 1.2, its stable line, pins zip 8. The app opens only packages it downloaded into the user's own folder after checking their SHA-256 against the signed release feed. Velopack 1.3 moves to zip 9." },
+    { id = "RUSTSEC-2026-0429", reason = "zip 8 mishandles untrusted archives. Velopack 1.2, its stable line, pins zip 8. The app opens only packages it downloaded into the user's own folder after checking their SHA-256 against the signed release feed. Velopack 1.3 moves to zip 9." },
+    { id = "RUSTSEC-2026-0545", reason = "zip 8 mishandles untrusted archives. Velopack 1.2, its stable line, pins zip 8. The app opens only packages it downloaded into the user's own folder after checking their SHA-256 against the signed release feed. Velopack 1.3 moves to zip 9." },
+    { id = "RUSTSEC-2026-0546", reason = "zip 8 mishandles untrusted archives. Velopack 1.2, its stable line, pins zip 8. The app opens only packages it downloaded into the user's own folder after checking their SHA-256 against the signed release feed. Velopack 1.3 moves to zip 9." },
+    { id = "RUSTSEC-2026-0547", reason = "zip 8 mishandles untrusted archives. Velopack 1.2, its stable line, pins zip 8. The app opens only packages it downloaded into the user's own folder after checking their SHA-256 against the signed release feed. Velopack 1.3 moves to zip 9." },
+    { id = "RUSTSEC-2026-0548", reason = "zip 8 mishandles untrusted archives. Velopack 1.2, its stable line, pins zip 8. The app opens only packages it downloaded into the user's own folder after checking their SHA-256 against the signed release feed. Velopack 1.3 moves to zip 9." }
 ]
 # If this is true, then cargo deny will use the git executable to fetch advisory database.
 # If this is false, then it uses a built-in git library.
@@ -110,6 +119,9 @@ exceptions = [
     # Each entry is the crate and version constraint, and its specific allow
     # list
     #{ allow = ["Zlib"], crate = "adler32" },
+    # Mozilla's root certificates as data. Velopack's ureq brings them with rustls, and the app's own requests use the
+    # system's store.
+    { allow = ["CDLA-Permissive-2.0"], crate = "webpki-roots" },
 ]
 
 # Some crates don't have (easily) machine readable licensing information,
