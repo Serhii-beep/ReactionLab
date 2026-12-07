@@ -56,6 +56,11 @@ impl EffectPasses {
         self.glow.as_ref().is_some_and(GasGlow::awaiting)
     }
 
+    pub(crate) fn create_gas_and_sparks(&mut self, device: &wgpu::Device, queue: &wgpu::Queue) {
+        self.create_gas(device, queue);
+        self.create_sparks(device, queue);
+    }
+
     pub(crate) fn fit(
         &mut self,
         device: &wgpu::Device,

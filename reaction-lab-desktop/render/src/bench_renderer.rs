@@ -180,6 +180,10 @@ impl BenchRenderer {
         self.effects.awaiting_glow()
     }
 
+    pub fn create_effects(&mut self, gpu: &GpuContext) {
+        self.effects.create_gas_and_sparks(&gpu.device, &gpu.queue);
+    }
+
     pub fn draw(
         &mut self,
         gpu: &GpuContext,

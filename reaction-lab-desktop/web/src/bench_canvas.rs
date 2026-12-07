@@ -351,9 +351,10 @@ impl BenchCanvas {
         let governor = QualityGovernor::default();
         let level = governor.level();
         let area = BenchArea::whole(surface_width, surface_height);
-        let renderer = BenchRenderer::new(&gpu, area, 1.0, level.tier, surface.format());
+        let mut renderer = BenchRenderer::new(&gpu, area, 1.0, level.tier, surface.format());
         let mut scene = BenchScene::default();
 
+        renderer.create_effects(&gpu);
         scene.set_effects_quality(&level);
 
         let mut bench = Self {
