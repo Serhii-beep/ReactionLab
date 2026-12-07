@@ -7,7 +7,7 @@ use crate::frame_targets::FrameTargets;
 use crate::fullscreen_pass::{cleared, draw_fullscreen, fullscreen_pipeline};
 use crate::layout_entries::{sampler_entry, texture_entry, uniform_entry};
 use crate::lens_focus::LensFocus;
-use crate::render_target::render_target;
+use crate::render_target::{RenderTarget, render_target};
 
 pub(crate) struct DepthOfField {
     pipelines: Vec<(&'static str, wgpu::RenderPipeline)>,
@@ -15,7 +15,7 @@ pub(crate) struct DepthOfField {
     settings: wgpu::Buffer,
     linear_sampler: wgpu::Sampler,
     kernels: ([Vec4; 32], [Vec4; 8]),
-    targets: Vec<wgpu::TextureView>,
+    targets: Vec<RenderTarget>,
     focused: Option<wgpu::Texture>,
     passes: Vec<FocusPass>,
     sizes: Vec4,
@@ -132,7 +132,7 @@ impl DepthOfField {
             small("bokeh intermediate"),
             full("bokeh far"),
             small("bokeh near"),
-            focused.create_view(&wgpu::TextureViewDescriptor::default()),
+            RenderTarget::of(&focused),
         ];
         self.focused = Some(focused);
 

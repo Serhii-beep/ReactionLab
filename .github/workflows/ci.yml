@@ -115,7 +115,30 @@ jobs:
 
       - name: Publish the chemistry engine
         run: npm run chemistry
-      
+
+      - name: Install the pinned Rust toolchain
+        working-directory: reaction-lab-desktop
+        run: rustup toolchain install
+
+      - name: Cache Cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: reaction-lab-desktop
+
+      - name: Install wasm-bindgen and cargo-about
+        working-directory: reaction-lab-desktop
+        run: |
+          cargo install wasm-bindgen-cli --version "$(sed -n '/^name = "wasm-bindgen"$/{n;s/^version = "\(.*\)"$/\1/p}' Cargo.lock)" --locked
+          cargo install cargo-about --version 0.9.3 --features cli --locked
+
+      - name: Build the renderer
+        run: |
+          npm run renderer
+          git diff --exit-code -- src/app/engine/webgpu/reaction-lab-web.d.ts
+
+      - name: Renderer notices
+        run: npm run renderer-notices
+
       - name: Build
         run: npm run build
 
@@ -150,9 +173,9 @@ jobs:
       - name: Build
         run: cargo build --locked
       
-      - name: Build the renderer for WebAssembly
+      - name: Clippy for the web renderer
         if: runner.os == 'Linux'
-        run: cargo build --package reaction-lab-render --target wasm32-unknown-unknown --locked
+        run: cargo clippy --package reaction-lab-web --target wasm32-unknown-unknown --locked -- -D warnings
       
       - name: Set up .NET
         uses: actions/setup-dotnet@v6

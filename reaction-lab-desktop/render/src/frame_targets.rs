@@ -1,19 +1,19 @@
 use crate::QualityTier;
 use crate::depth_resolve::DepthResolve;
-use crate::render_target::render_target;
+use crate::render_target::{RenderTarget, render_target};
 
 pub(crate) struct FrameTargets {
     pub(crate) tier: QualityTier,
     pub(crate) width: u32,
     pub(crate) height: u32,
-    pub(crate) scene_color: wgpu::TextureView,
-    pub(crate) scene_resolve: wgpu::TextureView,
-    pub(crate) scene_depth: wgpu::TextureView,
-    pub(crate) depth: wgpu::TextureView,
-    pub(crate) occluded: wgpu::TextureView,
+    pub(crate) scene_color: RenderTarget,
+    pub(crate) scene_resolve: RenderTarget,
+    pub(crate) scene_depth: RenderTarget,
+    pub(crate) depth: RenderTarget,
+    pub(crate) occluded: RenderTarget,
     pub(crate) occluded_texture: wgpu::Texture,
-    pub(crate) processed: wgpu::TextureView,
-    pub(crate) canvas: wgpu::TextureView,
+    pub(crate) processed: RenderTarget,
+    pub(crate) canvas: RenderTarget,
 }
 
 impl FrameTargets {
@@ -58,7 +58,7 @@ impl FrameTargets {
             } else {
                 unused("depth", DepthResolve::FORMAT)
             },
-            occluded: occluded_texture.create_view(&wgpu::TextureViewDescriptor::default()),
+            occluded: RenderTarget::of(&occluded_texture),
             occluded_texture,
             processed: if post_processed {
                 target("processed", Self::HDR_FORMAT, 1)
@@ -82,7 +82,7 @@ impl FrameTargets {
     }
 
     pub(crate) fn color_attachment(&self) -> wgpu::RenderPassColorAttachment<'_> {
-        let resolve_target = match self.tier {
+        let resolve_target: Option<&wgpu::TextureView> = match self.tier {
             QualityTier::High => Some(&self.scene_resolve),
             QualityTier::Medium => None,
             QualityTier::Low => Some(&self.canvas),

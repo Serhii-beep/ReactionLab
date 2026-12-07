@@ -5,10 +5,8 @@
     <dd>{{ snapshot().frameMilliseconds }}</dd>
     <dt>quality</dt>
     <dd>{{ snapshot().qualityLevel }}</dd>
-    <dt>calls</dt>
-    <dd>{{ snapshot().drawCalls }}</dd>
-    <dt>tris</dt>
-    <dd>{{ snapshot().triangles }}</dd>
-    <dt>resident</dt>
-    <dd>{{ snapshot().geometries }} g - {{ snapshot().textures }} t</dd>
+    @for (detail of snapshot().details; track detail.label) {
+        <dt>{{ detail.label }}</dt>
+        <dd>{{ detail.value }}</dd>
+    }
 </dl>

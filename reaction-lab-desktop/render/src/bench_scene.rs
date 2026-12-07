@@ -179,9 +179,15 @@ impl BenchScene {
     }
 
     pub fn cover_bench(&mut self, covered_pixels: f64, animated: bool, camera: &mut BenchCamera) {
-        if self.lens_shift.cover(covered_pixels, animated) {
-            self.apply_lens(camera);
-        }
+        self.lens_shift.cover(covered_pixels, animated);
+        self.apply_lens(camera);
+    }
+
+    pub fn resize(&mut self, viewport_width: f64, viewport_height: f64, camera: &mut BenchCamera) {
+        self.lens_shift.set_viewport_size(viewport_width, viewport_height);
+        camera.set_lens(self.lens_shift.shift_pixels(), self.lens_shift.target_height_share());
+        camera.resize(viewport_width, viewport_height);
+        self.apply_lens(camera);
     }
 
     pub fn focus_unit(&self, unit_id: &str, camera: &mut BenchCamera, animated: bool) -> bool {

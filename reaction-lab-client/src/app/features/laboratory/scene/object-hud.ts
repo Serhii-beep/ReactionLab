@@ -7,7 +7,7 @@ import { Icon } from "../../../design-system/icons/icon";
 import { IconButton } from "../../../design-system/primitives/icon-button/icon-button";
 import { SubstanceSummary } from "../../../data/substances/substance";
 import { stateSymbol } from '../state-symbol';
-import { BenchScene } from '../../../engine/scene/bench-scene';
+import { LabRenderer } from '../../../engine/lab-renderer';
 import { UnitAnchor } from '../../../engine/scene/unit-anchor';
 import { LabStates } from '../conditions/lab-states';
 
@@ -49,13 +49,13 @@ export class ObjectHud {
     private readonly caption = viewChild<ElementRef<HTMLElement>>('caption');
     private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
     private readonly document = inject(DOCUMENT);
-    private readonly scene = inject(BenchScene);
+    private readonly renderer = inject(LabRenderer);
 
     private shown = false;
 
     place(): void {
         const unitId = this.unitId();
-        const anchor = unitId === null ? null : this.scene.anchorFor(unitId);
+        const anchor = unitId === null ? null : this.renderer.anchorFor(unitId);
         const visible = anchor !== null && anchor.onScreen && this.substance() !== null;
 
         this.setVisible(visible);

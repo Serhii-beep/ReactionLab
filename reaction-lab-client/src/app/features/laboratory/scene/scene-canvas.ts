@@ -1,25 +1,13 @@
 import { afterNextRender, afterRenderEffect, ChangeDetectionStrategy, Component, computed, DestroyRef, DOCUMENT, effect, ElementRef, inject, isDevMode, signal, untracked, viewChild } from "@angular/core";
-import { provideEngine } from "../../../engine/engine-providers";
-import { Color } from "three";
 import { Theme } from "../../../core/theme/theme";
 import { WorkspaceStore } from "../../../state/workspace-store";
 import { ElementsClient } from "../../../data/elements/elements-client";
 import { SubstanceDetailsClient } from "../../../data/substances/substance-details-client";
-import { EngineContext } from "../../../engine/core/engine-context";
-import { RenderLoop } from "../../../engine/core/render-loop";
-import { BenchStage } from "../../../engine/scene/bench-stage";
 import { buildBenchUnits } from "./bench-units";
-import { ViewportObserver } from "../../../engine/core/viewport-observer";
-import { LOOKS } from "../../../engine/rendering/look";
-import { tokenColor } from "../../../engine/core/css-color";
-import { PlacedAtom } from "../../../engine/scene/bench-layout";
 import { SceneViewport } from "./scene-viewport";
 import { SelectionStore } from "../../../state/selection-store";
 import { PointerInput } from "../../../engine/interaction/pointer-input";
-import { BenchScene } from "../../../engine/scene/bench-scene";
 import { ActivatedRoute } from "@angular/router";
-import { QualityGovernor } from "../../../engine/performance/quality-governor";
-import { ContextGuard } from "../../../engine/core/context-guard";
 import { SceneStats } from "./scene-stats";
 import { ObjectHud, ObjectHudMode } from "./object-hud";
 import { resolveHudUnitId } from "./object-hud-anchor";
@@ -27,14 +15,14 @@ import { UiStore } from "../../../state/ui-store";
 import { RunConductor } from "../run/run-conductor";
 import { ReactionRun } from "../run/reaction-run";
 import { GraphicsNotices } from "./graphics-notices";
-import { LensShift } from "../../../engine/core/lens-shift";
 import { MoleculeBuilder } from "../builder/molecule-builder";
 import { BuilderScene } from "../builder/builder-scene";
 import { HighlightLevelsByUnitId } from "../../../engine/objects/selection-outline";
 import { sameHighlightLevels } from "./highlight-levels";
 import { BenchConditions } from "./bench-conditions";
+import { BenchAtomPick, LabRenderer, sameAtomPick } from "../../../engine/lab-renderer";
+import { provideLabRenderer } from "../../../engine/lab-renderer-loader";
 
-const LIGHT_INK = new Color(0xffffff);
 const HOVER = 0.6;
 const SELECTED = 1;
 
@@ -42,7 +30,7 @@ const SELECTED = 1;
     selector: 'app-scene-canvas',
     templateUrl: './scene-canvas.html',
     styleUrl: './scene-canvas.scss',
-    providers: [provideEngine(), RunConductor, GraphicsNotices, BenchConditions],
+    providers: [provideLabRenderer(), RunConductor, GraphicsNotices, BenchConditions],
     changeDetection: ChangeDetectionStrategy.OnPush,
     host: {
         '[class.scene-hovering]': 'hovered() !== null'
@@ -50,7 +38,7 @@ const SELECTED = 1;
     imports: [SceneStats, ObjectHud, BuilderScene]
 })
 export class SceneCanvas {
-    protected readonly hovered = signal<PlacedAtom | null>(null);
+    protected readonly hovered = signal<BenchAtomPick | null>(null, { equal: sameAtomPick });
     protected readonly showStats = isDevMode() && inject(ActivatedRoute).snapshot.queryParamMap.has('stats');
     protected readonly hudMode = computed<ObjectHudMode>(() => this.selection.selectedId() === null ? 'hover' : 'selected');
     protected readonly hudUnitId = computed(() =>
@@ -75,14 +63,8 @@ export class SceneCanvas {
     private readonly ui = inject(UiStore);
     private readonly elements = inject(ElementsClient);
     private readonly details = inject(SubstanceDetailsClient);
-    private readonly context = inject(EngineContext);
-    private readonly loop = inject(RenderLoop);
-    private readonly stage = inject(BenchStage);
-    private readonly scene = inject(BenchScene);
-    private readonly lensShift = inject(LensShift);
+    private readonly renderer = inject(LabRenderer);
     private readonly pointer = inject(PointerInput);
-    private readonly governor = inject(QualityGovernor);
-    private readonly guard = inject(ContextGuard);
     private readonly graphicsNotices = inject(GraphicsNotices);
     private readonly conductor = inject(RunConductor);
     private readonly run = inject(ReactionRun);
@@ -113,16 +95,11 @@ export class SceneCanvas {
 
     constructor() {
         inject(BenchConditions);
-        inject(ViewportObserver).onResize((width, height) => {
-            this.scene.setViewportSize(width, height);
-            this.scene.frame(false);
-        });
-
         inject(DestroyRef).onDestroy(this.pointer.bind({
-            move: (x, y) => this.hovered.set(this.scene.pick(x, y)),
+            move: (x, y) => this.hovered.set(this.renderer.pick(x, y)),
             leave: () => this.hovered.set(null),
-            click: (x, y) => this.select(this.scene.pick(x, y)),
-            doubleClick: (x, y) => this.focus(this.scene.pick(x, y))
+            click: (x, y) => this.select(this.renderer.pick(x, y)),
+            doubleClick: (x, y) => this.focus(this.renderer.pick(x, y))
         }));
 
         effect(() => {
@@ -137,8 +114,8 @@ export class SceneCanvas {
 
             untracked(() => {
                 if (!benchHidden) {
-                    this.lensShift.cover(0, this.started && this.animated());
-                    this.scene.setUnits(units, this.started && this.animated());
+                    this.renderer.coverBench(0, this.started && this.animated());
+                    this.renderer.setUnits(units, this.started && this.animated());
                     this.repick();
                 }
             });
@@ -147,12 +124,12 @@ export class SceneCanvas {
         effect(() => {
             const highlightLevels = this.highlightLevels();
 
-            untracked(() => this.scene.setHighlight(highlightLevels));
+            untracked(() => this.renderer.setHighlight(highlightLevels));
         });
 
         effect(() => {
             this.viewport.fitRequests();
-            untracked(() => this.scene.frame(this.animated()));
+            untracked(() => this.renderer.frame(this.animated()));
         })
 
         effect(() => {
@@ -160,10 +137,10 @@ export class SceneCanvas {
                 const coveredPixels = this.viewport.benchCoveredPixels();
 
                 untracked(() => {
-                    this.lensShift.cover(coveredPixels, this.animated());
+                    this.renderer.coverBench(coveredPixels, this.animated());
 
                     if (!this.animated()) {
-                        this.scene.frame(false);
+                        this.renderer.frame(false);
                     }
                 });
             }
@@ -178,7 +155,7 @@ export class SceneCanvas {
         const unitId = this.hudUnitId();
 
         if (unitId !== null) {
-            this.scene.focusUnit(unitId, this.animated());
+            this.renderer.focusUnit(unitId, this.animated());
         }
     }
 
@@ -214,45 +191,26 @@ export class SceneCanvas {
     }
 
     private start(): void {
-        this.host.nativeElement.append(this.context.canvas);
-        this.scene.setReducedMotion(!this.animated());
-        this.loop.onRender((deltaSeconds, stepRemainderSeconds) => {
-            const mustPresent = this.scene.update(deltaSeconds, stepRemainderSeconds);
-
-            this.hud().place();
-
-            return mustPresent;
-        });
-        this.loop.onPresent((intervalSeconds) => this.governor.sample(intervalSeconds));
-        this.governor.onChange((level) => {
-            this.scene.refreshLod();
-            this.scene.setEffectsQuality(level);
-            this.loop.invalidate();
-        });
-        this.guard.onLost(() => this.graphicsNotices.lost());
-        this.guard.onRestored(() => this.graphicsNotices.restored());
-        this.governor.apply(0);
+        this.host.nativeElement.append(this.renderer.canvas);
+        this.renderer.setReducedMotion(!this.animated());
+        this.renderer.onFrame(() => this.hud().place());
+        this.renderer.onGraphicsLost(() => this.graphicsNotices.lost());
+        this.renderer.onGraphicsRestored(() => this.graphicsNotices.restored());
+        this.renderer.onGraphicsFailed(() => this.graphicsNotices.failed());
         this.conductor.bind(() => this.animated());
-        this.loop.start();
+        this.renderer.start();
         this.started = true;
     }
 
     private applyTheme(): void {
-        const look = LOOKS[this.theme.resolved()];
-        const resolve = (token: string) => tokenColor(this.host.nativeElement, token, this.view);
-
-        this.stage.applyLook(look, resolve);
-        this.scene.setAccent(resolve('--accent'));
-        this.scene.setLabelInk({ dark: resolve('--cat-ink'), light: LIGHT_INK, ground: resolve('--text-primary') });
-
-        this.loop.invalidate();
+        this.renderer.setTheme(this.theme.resolved());
     }
 
     private animated(): boolean {
         return !this.reducedMotion.matches;
     }
 
-    private select(atom: PlacedAtom | null): void {
+    private select(atom: BenchAtomPick | null): void {
         if (this.run.active()) {
             return;
         }
@@ -265,7 +223,7 @@ export class SceneCanvas {
         }
     }
 
-    private focus(atom: PlacedAtom | null): void {
+    private focus(atom: BenchAtomPick | null): void {
         if (this.run.active()) {
             return;
         }
@@ -282,12 +240,12 @@ export class SceneCanvas {
             this.selection.toggle(atom.substanceId);
         }
 
-        this.scene.focusUnit(atom.unitId, this.animated());
+        this.renderer.focusUnit(atom.unitId, this.animated());
     }
 
     private repick(): void {
         const last = this.pointer.lastPosition;
 
-        this.hovered.set(last ? this.scene.pick(last.x, last.y) : null);
+        this.hovered.set(last ? this.renderer.pick(last.x, last.y) : null);
     }
 }

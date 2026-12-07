@@ -4,7 +4,7 @@ use wgpu::util::DeviceExt;
 use crate::fullscreen_pass::{cleared, draw_fullscreen, fullscreen_pipeline};
 use crate::layout_entries::{sampler_entry, texture_entry, uniform_entry};
 use crate::occlusion_kernels::{denoise_disk, hemisphere_samples};
-use crate::render_target::render_target;
+use crate::render_target::{RenderTarget, render_target};
 
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
@@ -60,11 +60,11 @@ struct OcclusionTargets {
     accumulation: wgpu::BindGroup,
     composite: wgpu::BindGroup,
     downsample: Option<wgpu::BindGroup>,
-    written: wgpu::TextureView,
-    read: wgpu::TextureView,
-    accumulated: wgpu::TextureView,
-    half_depth: wgpu::TextureView,
-    half_normal: wgpu::TextureView,
+    written: RenderTarget,
+    read: RenderTarget,
+    accumulated: RenderTarget,
+    half_depth: RenderTarget,
+    half_normal: RenderTarget,
 }
 
 pub(crate) struct AmbientOcclusion {

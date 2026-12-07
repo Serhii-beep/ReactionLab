@@ -1,9 +1,13 @@
 import { Disposable } from "./disposal-scope";
-import { EngineContext } from "./engine-context";
 
 export type UpdateListener = (stepSeconds: number) => void;
 export type RenderListener = (deltaSeconds: number, stepRemainderSeconds: number) => boolean;
 export type PresentListener = (intervalSeconds: number) => void;
+
+export interface FrameTarget {
+    setAnimationLoop(tick: ((time: number) => void) | null): void;
+    present(): void;
+}
 
 const FIXED_STEP = 1 / 60;
 const MAX_FRAME = 0.25;
@@ -23,7 +27,7 @@ export class RenderLoop implements Disposable {
     private presentedFrames = 0;
 
     constructor(
-        private readonly context: EngineContext,
+        private readonly target: FrameTarget,
         private readonly document: Document
     ) {}
 
@@ -80,7 +84,7 @@ export class RenderLoop implements Disposable {
     private apply(): void {
         const active = this.running && !this.suspended && this.document.visibilityState === 'visible';
 
-        this.context.renderer.setAnimationLoop(active ? this.tick : null);
+        this.target.setAnimationLoop(active ? this.tick : null);
 
         if (!active) {
             this.last = null;
@@ -128,8 +132,7 @@ export class RenderLoop implements Disposable {
     }
 
     private presentFrame(deltaSeconds: number): void {
-        this.context.renderer.info.reset();
-        this.context.render();
+        this.target.present();
         this.presentedFrames++;
 
         if (this.presentedLastTick) {

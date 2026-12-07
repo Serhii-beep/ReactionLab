@@ -38,6 +38,11 @@
                 "glob": "**/*",
                 "input": "chemistry-wasm/wwwroot/_framework",
                 "output": "chemistry/_framework"
+              },
+              {
+                "glob": "{reaction_lab_web.js,reaction_lab_web_bg.wasm,THIRD-PARTY-NOTICES.txt}",
+                "input": "renderer-wasm",
+                "output": "renderer"
               }
             ],
             "allowedCommonJsDependencies": ["@messageformat/core"],

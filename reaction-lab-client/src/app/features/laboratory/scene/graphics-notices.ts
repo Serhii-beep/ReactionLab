@@ -19,11 +19,24 @@ export class GraphicsNotices {
     }
 
     restored(): void {
+        this.dismissLost();
+        this.notifications.show('success', this.transloco.translate('lab.graphics.restored'));
+    }
+
+    failed(): void {
+        this.dismissLost();
+        this.notifications.show(
+            'warning',
+            this.transloco.translate('lab.graphics.failed'),
+            this.transloco.translate('lab.graphics.failedDetail'),
+            true
+        );
+    }
+
+    private dismissLost(): void {
         if (this.lostNoticeId !== null) {
             this.notifications.dismiss(this.lostNoticeId);
             this.lostNoticeId = null;
         }
-
-        this.notifications.show('success', this.transloco.translate('lab.graphics.restored'));
     }
 }

@@ -3,11 +3,11 @@ use wgpu::util::DeviceExt;
 
 use crate::fullscreen_pass::{cleared, draw_fullscreen, fullscreen_pipeline};
 use crate::layout_entries::{sampler_entry, texture_entry, uniform_entry};
-use crate::render_target::render_target;
+use crate::render_target::{RenderTarget, render_target};
 
 struct SmaaTargets {
-    edges: wgpu::TextureView,
-    weights: wgpu::TextureView,
+    edges: RenderTarget,
+    weights: RenderTarget,
     edges_bind_group: wgpu::BindGroup,
     weights_bind_group: wgpu::BindGroup,
     blend_bind_group: wgpu::BindGroup,

@@ -1,6 +1,11 @@
 [workspace]
 resolver = "3"
-members = ["app", "chemistry","render", "ui"]
+members = ["app", "chemistry","render", "ui", "web"]
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
+
+[profile.web]
+inherits = "release"
+codegen-units = 1
+lto = true

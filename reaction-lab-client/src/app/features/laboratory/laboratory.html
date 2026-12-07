@@ -26,7 +26,9 @@
         } @else {
             <app-bench></app-bench>
         }
-        <app-scene-canvas></app-scene-canvas>
+        @if (rendererLoader.ready()) {
+            <app-scene-canvas></app-scene-canvas>
+        }
     </main>
 
     <app-reactions-sheet></app-reactions-sheet>

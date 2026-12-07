@@ -70,7 +70,14 @@ function coreProviders(): Provider[] {
             }
         },
         owned(RenderLoop, () => {
-            const loop = new RenderLoop(inject(EngineContext), inject(DOCUMENT));
+            const context = inject(EngineContext);
+            const loop = new RenderLoop({
+                setAnimationLoop: (tick) => context.renderer.setAnimationLoop(tick),
+                present: () => {
+                    context.renderer.info.reset();
+                    context.render();
+                }
+            }, inject(DOCUMENT));
 
             inject(ViewportObserver).onResize((width, height) => loop.suspend(width === 0 || height === 0));
 
@@ -78,7 +85,6 @@ function coreProviders(): Provider[] {
         }),
         owned(ContextGuard, () => new ContextGuard(inject(EngineContext), inject(RenderLoop))),
         owned(CameraController, () => new CameraController(inject(EngineContext), hostElement())),
-        owned(PointerInput, () => new PointerInput(hostElement())),
         owned(GeometryCache, () => new GeometryCache()),
         { provide: ReactionLight, useFactory: () => new ReactionLight() },
         owned(MaterialCache, () => new MaterialCache(inject(ReactionLight))),

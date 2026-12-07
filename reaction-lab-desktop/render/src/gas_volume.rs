@@ -9,7 +9,7 @@ use crate::gas_settings::GasSettings;
 use crate::gas_volume_settings::GasVolumeSettings;
 use crate::layout_entries::{sampler_entry, uniform_entry};
 use crate::lighting_rig::LightingRig;
-use crate::render_target::render_target;
+use crate::render_target::{RenderTarget, render_target};
 use crate::scene_camera::SceneCamera;
 use crate::volume_sources::VolumeSources;
 
@@ -23,7 +23,7 @@ pub(crate) struct GasVolume {
     field_sampler: wgpu::Sampler,
     noise_sampler: wgpu::Sampler,
     linear_sampler: wgpu::Sampler,
-    march_target: Option<(wgpu::TextureView, u32, u32)>,
+    march_target: Option<(RenderTarget, u32, u32)>,
     depth: Option<wgpu::TextureView>,
     composite_bind_group: Option<wgpu::BindGroup>,
     march_bind_groups: HashMap<u8, wgpu::BindGroup>,

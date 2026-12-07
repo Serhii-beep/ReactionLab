@@ -3,7 +3,7 @@ use wgpu::util::DeviceExt;
 
 use crate::fullscreen_pass::{cleared, draw_fullscreen, fullscreen_pipeline};
 use crate::layout_entries::{sampler_entry, texture_entry, uniform_entry};
-use crate::render_target::render_target;
+use crate::render_target::{RenderTarget, render_target};
 
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
@@ -14,7 +14,7 @@ struct BloomSettings {
 }
 
 struct BloomStep {
-    target: wgpu::TextureView,
+    target: RenderTarget,
     bind_group: wgpu::BindGroup,
 }
 
@@ -163,7 +163,7 @@ impl Bloom {
     fn step(
         &self,
         device: &wgpu::Device,
-        target: wgpu::TextureView,
+        target: RenderTarget,
         source: &wgpu::TextureView,
         support: &wgpu::TextureView,
         size: (u32, u32),

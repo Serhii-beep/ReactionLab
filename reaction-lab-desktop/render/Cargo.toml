@@ -5,11 +5,16 @@ edition = "2024"
 license = "MIT"
 publish = false
 
+[features]
+default = ["native"]
+native = ["wgpu/dx12", "wgpu/gles", "wgpu/metal", "wgpu/parking_lot", "wgpu/vulkan"]
+web = ["wgpu/webgpu"]
+
 [dependencies]
 bytemuck = { version = "1.25.2", features = ["derive", "min_const_generics"] }
 glam = { version = "0.34", features = ["bytemuck"] }
 thiserror = "2"
-wgpu = "30"
+wgpu = { version = "30", default-features = false, features = ["std", "wgsl"] }
 
 [lints]
 workspace = true

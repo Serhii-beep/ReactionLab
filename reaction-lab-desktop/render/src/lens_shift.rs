@@ -32,16 +32,12 @@ impl LensShift {
         changed
     }
 
-    pub(crate) fn cover(&mut self, covered_pixels: f64, animated: bool) -> bool {
+    pub(crate) fn cover(&mut self, covered_pixels: f64, animated: bool) {
         self.target_covered_pixels = covered_pixels;
 
-        if animated {
-            return false;
+        if !animated {
+            self.shown_covered_pixels = covered_pixels;
         }
-
-        self.shown_covered_pixels = covered_pixels;
-
-        true
     }
 
     pub(crate) fn update(&mut self, delta_seconds: f64) -> bool {

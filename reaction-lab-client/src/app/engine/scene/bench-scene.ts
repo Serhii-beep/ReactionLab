@@ -143,6 +143,10 @@ export class BenchScene implements Disposable {
         return this.collaborators.picking.pick(this.atoms, clientX, clientY);
     }
 
+    pickBond(clientX: number, clientY: number, reach: number): PlacedBond | null {
+        return this.collaborators.picking.pickBond(this.bonds, clientX, clientY, reach);
+    }
+
     frame(animated: boolean): number {
         const { context, camera, stage, director, runCamera, lensShift } = this.collaborators;
         const framing = framingFor(context.camera, this.bounds, lensShift.targetHeightShare);
@@ -179,6 +183,17 @@ export class BenchScene implements Disposable {
         const sphere = this.sphereByUnitId.get(unitId);
 
         return sphere ? unitAnchorOf(sphere, this.collaborators.context.camera, this.viewportWidth, this.viewportHeight, this.projectedCenter) : null;
+    }
+
+    placedAtom(unitId: string, atomIndex: number): PlacedAtom | null {
+        const first = this.atoms.findIndex((atom) => atom.unitId === unitId);
+        const atom = first < 0 ? undefined : this.atoms[first + atomIndex];
+
+        return atom?.unitId === unitId ? atom : null;
+    }
+
+    sphereAnchor(center: Vector3, radius: number): UnitAnchor {
+        return unitAnchorOf(new Sphere(center, radius), this.collaborators.context.camera, this.viewportWidth, this.viewportHeight, this.projectedCenter);
     }
 
     refreshLod(): void {

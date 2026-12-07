@@ -193,7 +193,9 @@
         "graphics": {
             "lost": "Graphics were interrupted",
             "lostDetail": "The scene is recovering.",
-            "restored": "Graphics recovered"
+            "restored": "Graphics recovered",
+            "failed": "Graphics stopped",
+            "failedDetail": "Reload the page to continue."
         },
         "object": {
             "label": "Selected molecule",

@@ -2651,6 +2651,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "reaction-lab-web"
+version = "0.1.0"
+dependencies = [
+ "reaction-lab-render",
+ "serde",
+ "serde_json",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
+]
+
+[[package]]
 name = "read-fonts"
 version = "0.37.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"

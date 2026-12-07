@@ -36,6 +36,7 @@ import { CatalogMatch } from './builder/catalog-match';
 import { ConditionsAnalysis } from './conditions/conditions-analysis';
 import { ConditionsSheet } from './conditions/conditions-sheet';
 import { LabStates } from './conditions/lab-states';
+import { LabRendererLoader } from '../../engine/lab-renderer-loader';
 
 @Component({
     selector: 'app-laboratory',
@@ -72,6 +73,7 @@ export class Laboratory {
     protected readonly ui = inject(UiStore);
     protected readonly workspace = inject(WorkspaceStore);
     protected readonly viewport = inject(SceneViewport);
+    protected readonly rendererLoader = inject(LabRendererLoader);
 
     private readonly selection = inject(SelectionStore);
     private readonly reactions = inject(ReactionStore);
@@ -100,6 +102,7 @@ export class Laboratory {
     private readonly builderKeys = inject(BuilderKeysPreference);
 
     constructor() {
+        this.rendererLoader.prepare();
         effect(() => {
             const bench = this.workspace.entries();
             const delta = benchDelta(this.previousBench, bench);

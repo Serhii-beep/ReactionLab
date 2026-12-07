@@ -1108,7 +1108,7 @@ impl LabWindow {
         let (viewport_width, viewport_height) = Self::bench_viewport(area, scale);
 
         self.bench_renderer.fit(&self.gpu, area, resolution_scale, level.tier);
-        self.bench_camera.resize(viewport_width, viewport_height);
+        self.bench_scene.resize(viewport_width, viewport_height, &mut self.bench_camera);
     }
 
     fn fit_ui_to_surface(&mut self) {

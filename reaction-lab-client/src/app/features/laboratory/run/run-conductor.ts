@@ -1,38 +1,23 @@
 import { DestroyRef, inject, Injectable } from "@angular/core";
 import { ReactionRun } from "./reaction-run";
-import { ReactionDirector } from "../../../engine/animation/reaction-director";
-import { BenchScene } from "../../../engine/scene/bench-scene";
-import { RenderLoop } from "../../../engine/core/render-loop";
 import { ReactionScript } from "../../../engine/animation/reaction-script";
+import { LabRenderer } from "../../../engine/lab-renderer";
 
 @Injectable()
 export class RunConductor {
     private readonly run = inject(ReactionRun);
-    private readonly director = inject(ReactionDirector);
-    private readonly scene = inject(BenchScene);
-    private readonly loop = inject(RenderLoop);
+    private readonly renderer = inject(LabRenderer);
     private readonly destroyRef = inject(DestroyRef);
 
     bind(animated: () => boolean): void {
         this.destroyRef.onDestroy(this.run.attach({
-            start: (script: ReactionScript) => {
-                this.director.start(script);
-                this.scene.beginRun(script, animated());
-            },
-            pause: () => this.director.pause(),
-            resume: () => this.director.resume(),
-            seek: (seconds: number) => this.director.seek(seconds),
-            stop: () => {
-                this.director.stop();
-                this.scene.endRun();
-            }
+            start: (script: ReactionScript) => this.renderer.beginRun(script, animated()),
+            pause: () => this.renderer.pauseRun(),
+            resume: () => this.renderer.resumeRun(),
+            seek: (seconds: number) => this.renderer.seekRun(seconds),
+            stop: () => this.renderer.endRun()
         }));
-        this.destroyRef.onDestroy(this.loop.onUpdate((stepSeconds) => this.director.advance(stepSeconds)));
-        this.destroyRef.onDestroy(this.loop.onRender(() => {
-            this.run.tick(this.director.elapsedSeconds);
-
-            return false;
-        }));
-        this.destroyRef.onDestroy(this.director.onFinished(() => this.run.markFinished()));
+        this.destroyRef.onDestroy(this.renderer.onFrame(() => this.run.tick(this.renderer.runSeconds)));
+        this.destroyRef.onDestroy(this.renderer.onRunFinished(() => this.run.markFinished()));
     }
 }

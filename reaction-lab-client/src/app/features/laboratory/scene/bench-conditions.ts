@@ -2,7 +2,7 @@ import { computed, effect, inject, Injectable, untracked } from "@angular/core";
 import { SubstanceDetailsClient } from "../../../data/substances/substance-details-client";
 import { Phase } from "../../../engine/core/matter";
 import { BenchAmbient, ROOM_AMBIENT } from "../../../engine/scene/bench-ambient";
-import { BenchScene } from "../../../engine/scene/bench-scene";
+import { LabRenderer } from "../../../engine/lab-renderer";
 import { LabConditionsStore } from "../../../state/lab-conditions-store";
 import { MoleculeBuilder } from "../builder/molecule-builder";
 import { LabStates } from "../conditions/lab-states";
@@ -10,7 +10,7 @@ import { phaseOfState } from "./bench-units";
 
 @Injectable()
 export class BenchConditions {
-    private readonly scene = inject(BenchScene);
+    private readonly renderer = inject(LabRenderer);
     private readonly lab = inject(LabConditionsStore);
     private readonly labStates = inject(LabStates);
     private readonly details = inject(SubstanceDetailsClient);
@@ -29,7 +29,7 @@ export class BenchConditions {
                 ? ROOM_AMBIENT
                 : { kelvin: this.lab.kelvin(), phaseBySubstanceId: this.phaseBySubstanceId() };
 
-            untracked(() => this.scene.setAmbient(ambient));
+            untracked(() => this.renderer.setAmbient(ambient));
         });
     }
 }

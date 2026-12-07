@@ -1,16 +1,11 @@
 import { ChangeDetectionStrategy, Component, DestroyRef, inject, signal } from "@angular/core";
-import { RenderLoop } from "../../../engine/core/render-loop";
-import { QualityGovernor } from "../../../engine/performance/quality-governor";
-import { EngineContext } from "../../../engine/core/engine-context";
+import { LabRenderer, RendererStat } from "../../../engine/lab-renderer";
 
 interface SceneStatsSnapshot {
     readonly framesPerSecond: number;
     readonly frameMilliseconds: number;
     readonly qualityLevel: string;
-    readonly drawCalls: number;
-    readonly triangles: number;
-    readonly geometries: number;
-    readonly textures: number;
+    readonly details: readonly RendererStat[];
 }
 
 const REFRESH_MS = 500;
@@ -22,32 +17,24 @@ const REFRESH_MS = 500;
     changeDetection: ChangeDetectionStrategy.OnPush
 })
 export class SceneStats {
-    protected readonly snapshot = signal<SceneStatsSnapshot>({
-        framesPerSecond: 0, frameMilliseconds: 0, qualityLevel: '', drawCalls: 0, triangles: 0, geometries: 0, textures: 0
-    });
+    protected readonly snapshot = signal<SceneStatsSnapshot>({ framesPerSecond: 0, frameMilliseconds: 0, qualityLevel: '', details: [] });
 
-    private readonly loop = inject(RenderLoop);
-    private readonly governor = inject(QualityGovernor);
-    private readonly context = inject(EngineContext);
+    private readonly renderer = inject(LabRenderer);
 
     constructor() {
-        let framesAtLastRefresh = this.loop.frames;
+        let framesAtLastRefresh = this.renderer.stats().framesPresented;
         let lastRefresh = performance.now();
         const timer = setInterval(() => {
             const now = performance.now();
-            const frames = this.loop.frames;
-            const { render, memory } = this.context.renderer.info;
+            const stats = this.renderer.stats();
 
             this.snapshot.set({
-                framesPerSecond: Math.round(((frames - framesAtLastRefresh) * 1000) / (now - lastRefresh)),
-                frameMilliseconds: Math.round(this.governor.lastInterval * 10000) / 10,
-                qualityLevel: this.governor.level.name,
-                drawCalls: render.calls,
-                triangles: render.triangles,
-                geometries: memory.geometries,
-                textures: memory.textures
+                framesPerSecond: Math.round(((stats.framesPresented - framesAtLastRefresh) * 1000) / (now - lastRefresh)),
+                frameMilliseconds: Math.round(stats.lastIntervalSeconds * 10000) / 10,
+                qualityLevel: stats.qualityLevel,
+                details: stats.details
             });
-            framesAtLastRefresh = frames;
+            framesAtLastRefresh = stats.framesPresented;
             lastRefresh = now;
         }, REFRESH_MS);
 
