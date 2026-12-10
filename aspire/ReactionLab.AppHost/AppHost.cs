@@ -49,6 +49,7 @@ IResourceBuilder<IResourceWithConnectionString> mail = builder.ExecutionContext.
         .WithImageTag("v1.32.0")
         .WithDataVolume("reactionlab-maildata")
         .WithLifetime(ContainerLifetime.Persistent)
+        .WithEndpoint("smtp", endpoint => endpoint.TargetHost = "127.0.0.1")
     : builder.AddConnectionString("mail");
 
 var catalogMigrator = builder.AddProject<Projects.ReactionLab_Catalog_Migrator>("catalog-migrator")
@@ -163,6 +164,9 @@ if (builder.Configuration["Identity:BreakGlassPlatformAdminAccountId"] is { Leng
 
 if (builder.ExecutionContext.IsRunMode)
 {
+    postgres.WithEndpoint("tcp", endpoint => endpoint.TargetHost = "127.0.0.1");
+    cache.WithEndpoint("tcp", endpoint => endpoint.TargetHost = "127.0.0.1");
+
     gateway.WithEnvironment("ReverseProxy__Clusters__catalog__HttpRequest__ActivityTimeout", "01:00:00")
         .WithEnvironment("ReverseProxy__Clusters__identity__HttpRequest__ActivityTimeout", "01:00:00")
         .WithEnvironment(
