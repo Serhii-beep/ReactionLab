@@ -5,6 +5,8 @@
     <ProjectReference Include="..\ReactionLab.Identity.Persistence\ReactionLab.Identity.Persistence.csproj" />
   </ItemGroup>
   <ItemGroup>
+    <PackageReference Include="Aspire.Azure.Storage.Blobs" />
+    <PackageReference Include="Azure.Extensions.AspNetCore.DataProtection.Blobs" />
     <PackageReference Include="CsvHelper" />
     <PackageReference Include="Google.Protobuf" />
     <PackageReference Include="Grpc.AspNetCore.Server" />

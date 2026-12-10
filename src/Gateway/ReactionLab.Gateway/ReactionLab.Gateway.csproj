@@ -1,10 +1,16 @@
-<Project Sdk="Microsoft.NET.Sdk.Web">
+﻿<Project Sdk="Microsoft.NET.Sdk.Web">
   <ItemGroup>
     <ProjectReference Include="..\..\..\aspire\ReactionLab.ServiceDefaults\ReactionLab.ServiceDefaults.csproj" />
     <ProjectReference Include="..\..\BuildingBlocks\ReactionLab.Web\ReactionLab.Web.csproj" />
   </ItemGroup>
   <ItemGroup>
+    <PackageReference Include="Aspire.Azure.Storage.Blobs" />
+    <PackageReference Include="Aspire.StackExchange.Redis" />
+    <PackageReference Include="Azure.Extensions.AspNetCore.DataProtection.Blobs" />
     <PackageReference Include="Microsoft.Extensions.ServiceDiscovery.Yarp" />
+    <PackageReference Include="OpenIddict.Client.AspNetCore" />
+    <PackageReference Include="OpenIddict.Client.DataProtection" />
+    <PackageReference Include="OpenIddict.Client.SystemNetHttp" />
     <PackageReference Include="Yarp.ReverseProxy" />
   </ItemGroup>
 </Project>

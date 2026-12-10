@@ -1,6 +1,8 @@
+using Azure.Storage.Blobs;
 using Grpc.AspNetCore.Server;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using OpenIddict.Client.AspNetCore;
@@ -93,6 +95,10 @@ internal static class DependencyInjection
     private const string PendingExternalSignInCookieName = "__Host-identity-external";
     private const string CorrelationCookieName = "__Host-identity-correlation";
     private const string IssuerKey = "OpenId:Issuer";
+    private const string BackchannelAddressKey = "OpenId:BackchannelAddress";
+    private const string KeyRingContainerName = "identity-key-ring";
+    private const string KeyRingBlobName = "keys.xml";
+    private const string KeyRingApplicationName = "ReactionLab.Identity";
     private const int MaximumServiceCallMessageBytes = 64 * 1024;
 
     private static readonly TimeSpan IdentityCookieLifetime = TimeSpan.FromMinutes(30);
@@ -168,7 +174,8 @@ internal static class DependencyInjection
         IConfiguration configuration,
         IHostEnvironment environment)
     {
-        var issuer = ReadIssuer(configuration);
+        var issuer = ReadUri(configuration, IssuerKey);
+        var backchannelAddress = ReadUri(configuration, BackchannelAddressKey);
 
         services.AddOpenIddict()
             .AddServer(server =>
@@ -198,7 +205,8 @@ internal static class DependencyInjection
 
                 AddCredentials(server, environment);
 
-                server.AddEventHandler(SkipSelfContainedTokenEntries.Descriptor)
+                server.AddEventHandler(DiscoveryEndpoints.Attach(backchannelAddress))
+                    .AddEventHandler(SkipSelfContainedTokenEntries.Descriptor)
                     .AddEventHandler(RevokeSessionWithRefreshToken.Descriptor)
                     .AddEventHandler(RevokeSessionOnTokenReplay.Descriptor);
 
@@ -254,7 +262,7 @@ internal static class DependencyInjection
             return services;
         }
 
-        var issuer = ReadIssuer(configuration);
+        var issuer = ReadUri(configuration, IssuerKey);
 
         services.AddOpenIddict()
             .AddClient(client =>
@@ -344,6 +352,18 @@ internal static class DependencyInjection
         return services;
     }
 
+    public static IHostApplicationBuilder AddKeyRing(this IHostApplicationBuilder builder)
+    {
+        builder.AddAzureBlobContainerClient(KeyRingContainerName);
+
+        builder.Services.AddDataProtection()
+            .SetApplicationName(KeyRingApplicationName)
+            .PersistKeysToAzureBlobStorage(services =>
+                services.GetRequiredService<BlobContainerClient>().GetBlobClient(KeyRingBlobName));
+
+        return builder;
+    }
+
     public static IServiceCollection AddErasures(this IServiceCollection services)
     {
         services.TryAddSingleton(TimeProvider.System);
@@ -368,10 +388,10 @@ internal static class DependencyInjection
         options.SignIn.RequireConfirmedAccount = true;
     }
 
-    private static Uri ReadIssuer(IConfiguration configuration) =>
-        Uri.TryCreate(configuration[IssuerKey], UriKind.Absolute, out var issuer)
-            ? issuer
-            : throw new InvalidOperationException($"'{IssuerKey}' must be an absolute URI.");
+    private static Uri ReadUri(IConfiguration configuration, string key) =>
+        Uri.TryCreate(configuration[key], UriKind.Absolute, out var uri)
+            ? uri
+            : throw new InvalidOperationException($"'{key}' must be an absolute URI.");
 
     private static void AddCredentials(OpenIddictServerBuilder server, IHostEnvironment environment)
     {

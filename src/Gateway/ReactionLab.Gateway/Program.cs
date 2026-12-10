@@ -1,16 +1,26 @@
+using System.Diagnostics;
+using OpenTelemetry;
 using ReactionLab.Gateway;
+using ReactionLab.Gateway.Forwarding;
+using ReactionLab.Gateway.Sessions;
+using ReactionLab.Gateway.Tracing;
 using ReactionLab.ServiceDefaults;
 using ReactionLab.Web;
+
+DistributedContextPropagator.Current = new OutgoingTraceContextPropagator();
+Sdk.SetDefaultTextMapPropagator(new OutgoingTextMapPropagator());
 
 var builder = WebApplication.CreateBuilder(args);
 
 builder.AddServiceDefaults();
+builder.AddSessions();
 
 builder.Services.AddErrorContract();
 builder.Services.AddRateLimiter(ClientAddressCeiling.Configure);
 builder.Services.AddReverseProxy()
     .LoadFromConfig(builder.Configuration.GetSection("ReverseProxy"))
-    .AddServiceDiscoveryDestinationResolver();
+    .AddServiceDiscoveryDestinationResolver()
+    .AddTransforms<ResponseFollowUps>();
 
 builder.WebHost.ConfigureKestrel(options => options.Limits.MaxRequestBodySize = 64 * 1024);
 
@@ -21,8 +31,17 @@ app.UseErrorContract();
 
 app.UseHttpsRedirection();
 app.UseRateLimiter();
+app.UseCsrfHeaderRequirement();
+app.UseAuthentication();
 
 app.MapDefaultEndpoints();
-app.MapReverseProxy();
+app.MapSessionEndpoints();
+app.MapReverseProxy(proxy =>
+{
+    proxy.UseSessionForwarding();
+    proxy.UseSessionAffinity();
+    proxy.UseLoadBalancing();
+    proxy.UsePassiveHealthChecks();
+});
 
 await app.RunAsync();

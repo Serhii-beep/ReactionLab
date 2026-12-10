@@ -36,6 +36,8 @@ var storage = builder.AddAzureStorage("storage")
         .WithLifetime(ContainerLifetime.Persistent));
 
 var blobs = storage.AddBlobs("blobs");
+var gatewayKeyRing = storage.AddBlobContainer("gateway-key-ring");
+var identityKeyRing = storage.AddBlobContainer("identity-key-ring");
 
 var kafka = builder.AddKafka("kafka")
     .WithDataVolume("reactionlab-kafkadata")
@@ -82,6 +84,8 @@ var identityMigrator = builder.AddProject<Projects.ReactionLab_Identity_Migrator
 var identity = builder.AddProject<Projects.ReactionLab_Identity_Api>("identity")
     .WithReference(identityDatabase, connectionName: "DefaultConnection")
     .WithReference(kafka)
+    .WithReference(identityKeyRing)
+    .WaitFor(identityKeyRing)
     .WaitForCompletion(identityMigrator);
 
 var notificationsMigrator = builder.AddProject<Projects.ReactionLab_Notifications_Migrator>("notifications-migrator")
@@ -107,6 +111,7 @@ builder.AddProject<Projects.ReactionLab_Notifications>("notifications-replay")
 var identityReplay = builder.AddProject<Projects.ReactionLab_Identity_Api>("identity-replay", launchProfileName: null)
     .WithArgs("replay-dead-letters")
     .WithReference(identityDatabase, connectionName: "DefaultConnection")
+    .WithReference(identityKeyRing)
     .WaitForCompletion(identityMigrator)
     .WithExplicitStart()
     .ExcludeFromManifest();
@@ -114,12 +119,25 @@ var identityReplay = builder.AddProject<Projects.ReactionLab_Identity_Api>("iden
 var gateway = builder.AddProject<Projects.ReactionLab_Gateway>("gateway")
     .WithReference(catalog)
     .WithReference(identity)
+    .WithReference(cache)
+    .WithReference(gatewayKeyRing)
+    .WaitFor(cache)
+    .WaitFor(gatewayKeyRing)
+    .WithEnvironment("OpenId__ClientSecret", gatewayClientSecret)
     .WithExternalHttpEndpoints();
 
 var gatewayAddress = gateway.GetEndpoint("https");
+var identityAddress = identity.GetEndpoint("https");
 
-identity.WithEnvironment("OpenId__Issuer", gatewayAddress);
-identityReplay.WithEnvironment("OpenId__Issuer", gatewayAddress);
+gateway.WithEnvironment("OpenId__Issuer", gatewayAddress);
+
+identity
+    .WithEnvironment("OpenId__Issuer", gatewayAddress)
+    .WithEnvironment("OpenId__BackchannelAddress", identityAddress);
+
+identityReplay
+    .WithEnvironment("OpenId__Issuer", gatewayAddress)
+    .WithEnvironment("OpenId__BackchannelAddress", identityAddress);
 
 notifications
     .WithEnvironment("OpenId__Issuer", gatewayAddress)

@@ -8,8 +8,15 @@ namespace ReactionLab.Gateway;
 
 internal static class ClientAddressCeiling
 {
+    public const string SignInPolicy = "sign-in";
+    public const string PasswordCheckPolicy = "password-check";
+
     private const int RequestsPerSecond = 2000;
     private const int BurstRequests = 20000;
+    private const int SignInStepsPerSecond = 200;
+    private const int BurstSignInSteps = 600;
+    private const int PasswordChecksPerSecond = 50;
+    private const int BurstPasswordChecks = 150;
     private const int IPv6SubnetPrefixBytes = 8;
 
     public static void Configure(RateLimiterOptions options)
@@ -26,16 +33,25 @@ internal static class ClientAddressCeiling
         };
 
         options.GlobalLimiter = PartitionedRateLimiter.Create<HttpContext, IPAddress>(httpContext =>
-            RateLimitPartition.GetTokenBucketLimiter(
-                ClientNetwork(httpContext.Connection.RemoteIpAddress),
-                _ => new TokenBucketRateLimiterOptions
-                {
-                    TokenLimit = BurstRequests,
-                    TokensPerPeriod = RequestsPerSecond,
-                    ReplenishmentPeriod = TimeSpan.FromSeconds(1),
-                    QueueLimit = 0
-                }));
+            NetworkBudget(httpContext, BurstRequests, RequestsPerSecond));
+
+        options.AddPolicy(SignInPolicy, httpContext =>
+            NetworkBudget(httpContext, BurstSignInSteps, SignInStepsPerSecond));
+
+        options.AddPolicy(PasswordCheckPolicy, httpContext =>
+            NetworkBudget(httpContext, BurstPasswordChecks, PasswordChecksPerSecond));
     }
+
+    private static RateLimitPartition<IPAddress> NetworkBudget(HttpContext httpContext, int burst, int perSecond) =>
+        RateLimitPartition.GetTokenBucketLimiter(
+            ClientNetwork(httpContext.Connection.RemoteIpAddress),
+            _ => new TokenBucketRateLimiterOptions
+            {
+                TokenLimit = burst,
+                TokensPerPeriod = perSecond,
+                ReplenishmentPeriod = TimeSpan.FromSeconds(1),
+                QueueLimit = 0
+            });
 
     private static IPAddress ClientNetwork(IPAddress? address)
     {
