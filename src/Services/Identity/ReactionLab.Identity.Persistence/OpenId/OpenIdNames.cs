@@ -9,6 +9,7 @@ public static class OpenIdNames
     public const string ApiScope = "api";
     public const string ContactsScope = IdentityScopes.Contacts;
     public const string SecurityLinksScope = IdentityScopes.SecurityLinks;
-    public const string IdentityAudience = "identity";
-    public const string CatalogAudience = "catalog";
+    public const string IdentityAudience = IdentityAudiences.Identity;
+    public const string CatalogAudience = IdentityAudiences.Catalog;
+
 }

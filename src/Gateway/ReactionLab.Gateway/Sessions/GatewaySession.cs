@@ -1,15 +1,13 @@
 using System.Globalization;
 using System.Security.Claims;
 using OpenIddict.Abstractions;
+using ReactionLab.Web.AccessTokens;
 using static OpenIddict.Abstractions.OpenIddictConstants;
 
 namespace ReactionLab.Gateway.Sessions;
 
 internal sealed record GatewaySession
 {
-    private const string PlatformRoleClaimType = "platform_role";
-    private const string OrganizationIdClaimType = "organization_id";
-    private const string SchoolRoleClaimType = "school_role";
     private const string SessionIdClaimType = "sid";
 
     public required string AccountId { get; init; }
@@ -70,9 +68,9 @@ internal sealed record GatewaySession
                 ? DateTimeOffset.FromUnixTimeSeconds(signedInAt)
                 : null,
             AuthenticationMethods = [.. identityToken.GetClaims(Claims.AuthenticationMethodReference)],
-            PlatformRoles = [.. identityToken.GetClaims(PlatformRoleClaimType)],
-            OrganizationId = identityToken.GetClaim(OrganizationIdClaimType),
-            SchoolRoles = [.. identityToken.GetClaims(SchoolRoleClaimType)],
+            PlatformRoles = [.. identityToken.GetClaims(AccessTokenClaimTypes.PlatformRole)],
+            OrganizationId = identityToken.GetClaim(AccessTokenClaimTypes.OrganizationId),
+            SchoolRoles = [.. identityToken.GetClaims(AccessTokenClaimTypes.SchoolRole)],
             AccessToken = accessToken,
             AccessTokenReceivedAt = receivedAt,
             AccessTokenExpiresAt = expiresAt,

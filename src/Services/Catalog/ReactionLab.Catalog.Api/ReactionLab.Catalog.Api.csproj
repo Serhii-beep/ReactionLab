@@ -11,6 +11,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <ProjectReference Include="..\..\Identity\ReactionLab.Identity.Contracts\ReactionLab.Identity.Contracts.csproj" />
     <ProjectReference Include="..\ReactionLab.Catalog.Application\ReactionLab.Catalog.Application.csproj" />
     <ProjectReference Include="..\ReactionLab.Catalog.Infrastructure\ReactionLab.Catalog.Infrastructure.csproj" />
     <ProjectReference Include="..\..\..\BuildingBlocks\ReactionLab.Web\ReactionLab.Web.csproj" />

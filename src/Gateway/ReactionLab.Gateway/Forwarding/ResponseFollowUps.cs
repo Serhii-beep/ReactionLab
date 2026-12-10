@@ -21,13 +21,18 @@ internal sealed class ResponseFollowUps : ITransformProvider
 
     public void Apply(TransformBuilderContext context)
     {
-        if (context.Route.ClusterId == SessionForwarding.IdentityClusterId)
+        if (SessionForwarding.ReachesIdentity(context.Route))
         {
-            context.AddResponseTransform(FollowIdentityAsync);
+            context.AddResponseTransform(DropGatewayCookies);
         }
         else
         {
             context.AddResponseTransform(DropCookies);
+        }
+
+        if (SessionForwarding.ForwardsSession(context.Route))
+        {
+            context.AddResponseTransform(FollowSessionAsync);
         }
     }
 
@@ -38,14 +43,20 @@ internal sealed class ResponseFollowUps : ITransformProvider
         return ValueTask.CompletedTask;
     }
 
-    private static async ValueTask FollowIdentityAsync(ResponseTransformContext context)
+    private static ValueTask DropGatewayCookies(ResponseTransformContext context)
     {
-        var httpContext = context.HttpContext;
-        var headers = httpContext.Response.Headers;
+        var headers = context.HttpContext.Response.Headers;
 
         headers.SetCookie = headers.SetCookie
             .Where(header => header is not null && !header.StartsWith(GatewayCookiePrefix, StringComparison.Ordinal))
             .ToArray();
+
+        return ValueTask.CompletedTask;
+    }
+
+    private static async ValueTask FollowSessionAsync(ResponseTransformContext context)
+    {
+        var httpContext = context.HttpContext;
 
         if (context.ProxyResponse is not { } response
             || httpContext.Items[SessionForwarding.ForwardedSessionItem] is not ForwardedSession forwarded)
@@ -79,7 +90,7 @@ internal sealed class ResponseFollowUps : ITransformProvider
         }
         catch (Exception ex) when (SessionStore.IsUnreachable(ex))
         {
-            logger.LogWarning(ex, "The session store couldn't follow up on Identity's answer.");
+            logger.LogWarning(ex, "The session store couldn't follow up on a service's answer.");
         }
     }
 

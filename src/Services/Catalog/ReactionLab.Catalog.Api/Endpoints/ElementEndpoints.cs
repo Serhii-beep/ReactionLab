@@ -1,9 +1,12 @@
+using System.Security.Claims;
 using ReactionLab.Catalog.Application.Features.Elements.Contracts;
 using ReactionLab.Catalog.Application.Features.Elements.GetElementById;
 using ReactionLab.Catalog.Application.Features.Elements.GetElementBySymbol;
 using ReactionLab.Catalog.Application.Features.Elements.ListElements;
 using ReactionLab.Catalog.Application.Features.Elements.TranslateElement;
+using ReactionLab.Identity.Contracts;
 using ReactionLab.Web;
+using ReactionLab.Web.AccessTokens;
 
 namespace ReactionLab.Catalog.Api.Endpoints;
 
@@ -67,21 +70,31 @@ internal static class ElementEndpoints
             Guid id,
             string locale,
             TranslateElementRequest request,
+            ClaimsPrincipal user,
             TranslateElementHandler handler,
             CancellationToken cancellationToken) =>
         {
             var command = new TranslateElementCommand(
-                id, locale, request.Name, request.DiscoveryInfo, request.InterestingFacts);
+                user.GetAccountId(),
+                id,
+                locale,
+                request.Name,
+                request.DiscoveryInfo,
+                request.InterestingFacts);
 
             var result = await handler.HandleAsync(command, cancellationToken);
 
             return result.ToHttpResult();
         })
         .WithName("TranslateElement")
-        .WithSummary("Add or replace one locale's text for an element.")
+        .WithSummary("Add or replace one locale's text for an element. For catalog editors.")
+        .RequirePlatformRole(IdentityPlatformRoles.CatalogEditor)
         .Produces(StatusCodes.Status204NoContent)
         .ProducesProblem(StatusCodes.Status400BadRequest)
-        .ProducesProblem(StatusCodes.Status404NotFound);
+        .ProducesProblem(StatusCodes.Status401Unauthorized)
+        .ProducesProblem(StatusCodes.Status403Forbidden)
+        .ProducesProblem(StatusCodes.Status404NotFound)
+        .ProducesProblem(StatusCodes.Status503ServiceUnavailable);
 
 
         return api;

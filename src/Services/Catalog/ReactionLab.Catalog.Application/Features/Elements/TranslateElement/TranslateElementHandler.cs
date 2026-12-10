@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
 using ReactionLab.Catalog.Application.Common.Abstractions;
 using ReactionLab.Catalog.Application.Common.Caching;
 using ReactionLab.Catalog.Domain.Elements;
@@ -6,7 +7,11 @@ using ReactionLab.SharedKernel;
 
 namespace ReactionLab.Catalog.Application.Features.Elements.TranslateElement;
 
-public sealed class TranslateElementHandler(IAppDbContext context, CacheInvalidator invalidator, CatalogCacheScope scope)
+public sealed class TranslateElementHandler(
+    IAppDbContext context,
+    CacheInvalidator invalidator,
+    CatalogCacheScope scope,
+    ILogger<TranslateElementHandler> logger)
     : ICommandHandler<TranslateElementCommand>
 {
     public async ValueTask<Result> HandleAsync(
@@ -43,13 +48,19 @@ public sealed class TranslateElementHandler(IAppDbContext context, CacheInvalida
 
         await context.SaveChangesAsync(cancellationToken);
 
+        logger.LogInformation(
+            "Account {AccountId} set the {Locale} text of element {ElementId}.",
+            command.EditorId,
+            locale.Value.Code,
+            command.ElementId);
+
         await invalidator.InvalidateAsync(
             [
                 .. SupportedLocale.All.Select(locale => CacheKeys.Element(scope.Name, command.ElementId, locale)),
                 .. SupportedLocale.All.Select(locale => CacheKeys.ElementBySymbol(scope.Name, element.Symbol.Value, locale))
             ],
             CacheTags.Elements,
-            cancellationToken);
+            CancellationToken.None);
 
         return Result.Success();
     }

@@ -1,15 +1,17 @@
 using Microsoft.Net.Http.Headers;
 using ReactionLab.Gateway.Sessions;
+using Yarp.ReverseProxy.Configuration;
 
 namespace ReactionLab.Gateway.Forwarding;
 
 internal static class SessionForwarding
 {
-    public const string IdentityClusterId = "identity";
     public const string ForwardedSessionItem = "ReactionLab.Gateway.ForwardedSession";
 
+    private const string IdentityClusterId = "identity";
     private const string IdentityCookiePrefix = "__Host-identity";
-    private const string ApiPath = "/api";
+    private const string SessionMetadata = "Session";
+    private const string Forwarded = "Forwarded";
 
     public static IReverseProxyApplicationBuilder UseSessionForwarding(this IReverseProxyApplicationBuilder proxy)
     {
@@ -18,13 +20,18 @@ internal static class SessionForwarding
         return proxy;
     }
 
+    public static bool ReachesIdentity(RouteConfig route) => route.ClusterId == IdentityClusterId;
+
+    public static bool ForwardsSession(RouteConfig route) =>
+        route.Metadata?.GetValueOrDefault(SessionMetadata) == Forwarded;
+
     private static async Task ForwardAsync(HttpContext httpContext, Func<Task> next)
     {
         var request = httpContext.Request;
-        var toIdentity = httpContext.GetReverseProxyFeature().Cluster.Config.ClusterId == IdentityClusterId;
-        var sessionId = toIdentity && request.Path.StartsWithSegments(ApiPath) ? SessionCookie.Read(request) : null;
+        var route = httpContext.GetReverseProxyFeature().Route.Config;
+        var sessionId = ForwardsSession(route) ? SessionCookie.Read(request) : null;
 
-        KeepIdentityCookies(request, toIdentity);
+        KeepIdentityCookies(request, ReachesIdentity(route));
         request.Headers.Remove(HeaderNames.Authorization);
 
         if (sessionId is null)

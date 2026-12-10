@@ -132,6 +132,10 @@ var identityAddress = identity.GetEndpoint("https");
 
 gateway.WithEnvironment("OpenId__Issuer", gatewayAddress);
 
+catalog
+    .WithReference(identity)
+    .WithEnvironment("OpenId__Issuer", gatewayAddress);
+
 identity
     .WithEnvironment("OpenId__Issuer", gatewayAddress)
     .WithEnvironment("OpenId__BackchannelAddress", identityAddress);

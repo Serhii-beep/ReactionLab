@@ -11,6 +11,7 @@ using ReactionLab.Identity.Persistence.Accounts;
 using ReactionLab.Identity.Persistence.OpenId;
 using ReactionLab.Identity.Persistence.Organizations;
 using ReactionLab.Identity.Persistence.PlatformRoles;
+using ReactionLab.Web.AccessTokens;
 using static OpenIddict.Abstractions.OpenIddictConstants;
 
 namespace ReactionLab.Identity.Api.Features.OpenId;
@@ -22,10 +23,6 @@ internal sealed class SessionClaims(
     IOptions<IdentityOptions> identityOptions,
     TimeProvider timeProvider)
 {
-    private const string PlatformRoleClaimType = "platform_role";
-    private const string OrganizationIdClaimType = "organization_id";
-    private const string SchoolRoleClaimType = "school_role";
-
     private string SecurityStampClaimType => identityOptions.Value.ClaimsIdentity.SecurityStampClaimType;
 
     public async Task<ClaimsIdentity?> CreateAsync(
@@ -113,7 +110,7 @@ internal sealed class SessionClaims(
             ImmutableArray<string> platformRoles =
                 [.. await context.ListPlatformRolesAsync(user.Id, CancellationToken.None)];
 
-            return identity.SetClaims(PlatformRoleClaimType, platformRoles)
+            return identity.SetClaims(AccessTokenClaimTypes.PlatformRole, platformRoles)
                 .SetDestinations(GetDestinations);
         }
 
@@ -130,9 +127,9 @@ internal sealed class SessionClaims(
             return null;
         }
 
-        return identity.RemoveClaims(PlatformRoleClaimType)
-            .SetClaim(OrganizationIdClaimType, access.OrganizationId.ToString())
-            .SetClaims(SchoolRoleClaimType, [.. access.Roles])
+        return identity.RemoveClaims(AccessTokenClaimTypes.PlatformRole)
+            .SetClaim(AccessTokenClaimTypes.OrganizationId, access.OrganizationId.ToString())
+            .SetClaims(AccessTokenClaimTypes.SchoolRole, [.. access.Roles])
             .SetDestinations(GetDestinations);
     }
 
@@ -140,7 +137,9 @@ internal sealed class SessionClaims(
     {
         Claims.Subject or JwtRegisteredClaimNames.Sid or Claims.AuthenticationMethodReference =>
             [Destinations.AccessToken, Destinations.IdentityToken],
-        Claims.AuthenticationTime or PlatformRoleClaimType or OrganizationIdClaimType or SchoolRoleClaimType =>
+        Claims.AuthenticationTime or AccessTokenClaimTypes.PlatformRole =>
+            [Destinations.AccessToken, Destinations.IdentityToken],
+        AccessTokenClaimTypes.OrganizationId or AccessTokenClaimTypes.SchoolRole =>
             [Destinations.AccessToken, Destinations.IdentityToken],
         Claims.Name or Claims.Locale when claim.Subject?.HasScope(Scopes.Profile) is true =>
             [Destinations.IdentityToken],

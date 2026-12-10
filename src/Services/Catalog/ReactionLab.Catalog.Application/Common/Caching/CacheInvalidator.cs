@@ -12,12 +12,12 @@ public sealed class CacheInvalidator(HybridCache cache, ILogger<CacheInvalidator
     {
         try
         {
+            await cache.RemoveByTagAsync(tag, cancellationToken);
+
             if (keys.Count > 0)
             {
                 await cache.RemoveAsync(keys, cancellationToken);
             }
-
-            await cache.RemoveByTagAsync(tag, cancellationToken);
         }
         catch (Exception exception)
         {

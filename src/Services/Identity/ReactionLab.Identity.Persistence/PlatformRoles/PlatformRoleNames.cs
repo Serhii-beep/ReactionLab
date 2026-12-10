@@ -1,10 +1,12 @@
+using ReactionLab.Identity.Contracts;
+
 namespace ReactionLab.Identity.Persistence.PlatformRoles;
 
 public static class PlatformRoleNames
 {
-    public const string Admin = "admin";
-    public const string Moderator = "moderator";
-    public const string CatalogEditor = "catalog-editor";
+    public const string Admin = IdentityPlatformRoles.Admin;
+    public const string Moderator = IdentityPlatformRoles.Moderator;
+    public const string CatalogEditor = IdentityPlatformRoles.CatalogEditor;
 
     public static readonly IReadOnlyList<string> All = [Admin, Moderator, CatalogEditor];
 

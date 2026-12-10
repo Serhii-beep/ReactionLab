@@ -2,13 +2,16 @@ using ReactionLab.Catalog.Api;
 using ReactionLab.Catalog.Api.Endpoints;
 using ReactionLab.Catalog.Application;
 using ReactionLab.Catalog.Infrastructure;
+using ReactionLab.Identity.Contracts;
 using ReactionLab.ServiceDefaults;
 using ReactionLab.Web;
+using ReactionLab.Web.AccessTokens;
 using Scalar.AspNetCore;
 
 var builder = WebApplication.CreateBuilder(args);
 
 builder.AddServiceDefaults();
+builder.AddAccessTokenValidation(IdentityAudiences.Catalog);
 
 builder.Services.AddApplication();
 builder.Services.AddInfrastructure(builder.Configuration);
@@ -26,6 +29,8 @@ app.UseErrorContract();
 app.UseHttpsRedirection();
 app.UseResponseCompression();
 
+app.UseAuthentication();
+app.UseAuthorization();
 app.UseRateLimiter();
 
 app.MapDefaultEndpoints();
