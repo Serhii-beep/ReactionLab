@@ -1,4 +1,5 @@
 using Microsoft.Net.Http.Headers;
+using ReactionLab.Gateway.Budgets;
 using ReactionLab.Gateway.Sessions;
 using Yarp.ReverseProxy.Configuration;
 
@@ -10,8 +11,6 @@ internal static class SessionForwarding
 
     private const string IdentityClusterId = "identity";
     private const string IdentityCookiePrefix = "__Host-identity";
-    private const string SessionMetadata = "Session";
-    private const string Forwarded = "Forwarded";
 
     public static IReverseProxyApplicationBuilder UseSessionForwarding(this IReverseProxyApplicationBuilder proxy)
     {
@@ -22,53 +21,100 @@ internal static class SessionForwarding
 
     public static bool ReachesIdentity(RouteConfig route) => route.ClusterId == IdentityClusterId;
 
-    public static bool ForwardsSession(RouteConfig route) =>
-        route.Metadata?.GetValueOrDefault(SessionMetadata) == Forwarded;
+    public static bool IsIdentityCookie(string? cookie) =>
+        cookie?.StartsWith(IdentityCookiePrefix, StringComparison.Ordinal) is true;
 
     private static async Task ForwardAsync(HttpContext httpContext, Func<Task> next)
     {
         var request = httpContext.Request;
         var route = httpContext.GetReverseProxyFeature().Route.Config;
-        var sessionId = ForwardsSession(route) ? SessionCookie.Read(request) : null;
+        ForwardedSession? forwarded = null;
+
+        if (route.ForwardsSession() && SessionCookie.Read(request) is { } sessionId)
+        {
+            var access = await FindAccessAsync(httpContext, sessionId);
+
+            if (access.Status is SessionAccessStatus.Unavailable)
+            {
+                await GatewayResults.Unavailable(httpContext).ExecuteAsync(httpContext);
+
+                return;
+            }
+
+            if (access.Session is { } session)
+            {
+                forwarded = new ForwardedSession(sessionId, session);
+            }
+        }
+
+        if (await AdmitAsync(httpContext, route, forwarded) is { } refusal)
+        {
+            await refusal.ExecuteAsync(httpContext);
+
+            return;
+        }
 
         KeepIdentityCookies(request, ReachesIdentity(route));
         request.Headers.Remove(HeaderNames.Authorization);
 
-        if (sessionId is null)
+        if (forwarded is not null)
         {
-            await next();
-
-            return;
+            request.Headers.Authorization = "Bearer " + forwarded.Session.AccessToken;
+            httpContext.Items[ForwardedSessionItem] = forwarded;
         }
 
-        SessionAccess access;
+        await next();
+    }
 
+    private static async Task<SessionAccess> FindAccessAsync(HttpContext httpContext, string sessionId)
+    {
         try
         {
-            access = await httpContext.RequestServices.GetRequiredService<SessionTokens>()
+            return await httpContext.RequestServices.GetRequiredService<SessionTokens>()
                 .GetAccessAsync(sessionId, httpContext.RequestAborted);
         }
         catch (Exception ex) when (SessionStore.IsUnreachable(ex))
         {
-            await GatewayResults.Unavailable(httpContext).ExecuteAsync(httpContext);
-
-            return;
+            return new SessionAccess(SessionAccessStatus.Unavailable, null);
         }
+    }
 
-        if (access.Status is SessionAccessStatus.Unavailable)
+    private static async Task<IResult?> AdmitAsync(
+        HttpContext httpContext,
+        RouteConfig route,
+        ForwardedSession? forwarded)
+    {
+        var gate = httpContext.RequestServices.GetRequiredService<BudgetGate>();
+        var isRead = httpContext.Request.IsRead();
+
+        if (forwarded is not null)
         {
-            await GatewayResults.Unavailable(httpContext).ExecuteAsync(httpContext);
-
-            return;
+            return await gate.AdmitSessionAsync(
+                httpContext,
+                forwarded.Session,
+                isLimitedChange: !isRead && route.LimitsChanges());
         }
 
-        if (access.Session is { } session)
+        return FindNetworkBudget(route, isRead) is { } budget
+            ? await gate.AdmitNetworkAsync(httpContext, budget)
+            : null;
+    }
+
+    private static RequestBudget? FindNetworkBudget(RouteConfig route, bool isRead)
+    {
+        var spendsFromNetwork = (route.ForwardsSession() || ReachesIdentity(route)) && !route.SpendsNothing();
+
+        if (!spendsFromNetwork)
         {
-            request.Headers.Authorization = "Bearer " + session.AccessToken;
-            httpContext.Items[ForwardedSessionItem] = new ForwardedSession(sessionId, session);
+            return null;
         }
 
-        await next();
+        if (route.SpendsRegistrations())
+        {
+            return RequestBudget.Registrations;
+        }
+
+        return isRead ? RequestBudget.SignInSteps : RequestBudget.PasswordChecks;
     }
 
     private static void KeepIdentityCookies(HttpRequest request, bool toIdentity)
@@ -79,7 +125,7 @@ internal static class SessionForwarding
                 .. request.Headers.Cookie
                     .SelectMany(header => (header ?? string.Empty).Split(';'))
                     .Select(pair => pair.Trim())
-                    .Where(pair => pair.StartsWith(IdentityCookiePrefix, StringComparison.Ordinal))
+                    .Where(IsIdentityCookie)
             ]
             : [];
 

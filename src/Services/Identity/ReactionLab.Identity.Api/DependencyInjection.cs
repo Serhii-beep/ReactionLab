@@ -84,6 +84,7 @@ using ReactionLab.Identity.Persistence.Accounts;
 using ReactionLab.Identity.Persistence.OpenId;
 using ReactionLab.SharedKernel;
 using ReactionLab.Web;
+using ReactionLab.Web.KeyRings;
 using static OpenIddict.Abstractions.OpenIddictConstants;
 
 namespace ReactionLab.Identity.Api;
@@ -359,7 +360,8 @@ internal static class DependencyInjection
         builder.Services.AddDataProtection()
             .SetApplicationName(KeyRingApplicationName)
             .PersistKeysToAzureBlobStorage(services =>
-                services.GetRequiredService<BlobContainerClient>().GetBlobClient(KeyRingBlobName));
+                services.GetRequiredService<BlobContainerClient>().GetBlobClient(KeyRingBlobName))
+            .ShareKeyRingReads();
 
         return builder;
     }

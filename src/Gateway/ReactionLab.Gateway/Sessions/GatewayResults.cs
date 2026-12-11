@@ -16,6 +16,16 @@ internal static class GatewayResults
         return Results.Problem(statusCode: StatusCodes.Status503ServiceUnavailable);
     }
 
+    public static IResult TooManyRequests(HttpContext httpContext, TimeSpan retryAfter)
+    {
+        var seconds = Math.Ceiling(retryAfter.TotalSeconds);
+
+        httpContext.Response.Headers.RetryAfter = seconds.ToString(CultureInfo.InvariantCulture);
+        httpContext.Response.Headers.CacheControl = "no-store";
+
+        return Results.Problem(statusCode: StatusCodes.Status429TooManyRequests);
+    }
+
     public static IResult Failure(HttpContext httpContext, Error error)
     {
         httpContext.Response.Headers.CacheControl = "no-store";

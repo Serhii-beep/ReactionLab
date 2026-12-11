@@ -9,10 +9,14 @@ namespace ReactionLab.Gateway.Forwarding;
 internal sealed class ResponseFollowUps : ITransformProvider
 {
     private const string AccountPath = "/api/v1/account";
-    private const string GatewayCookiePrefix = "__Host-session";
 
     public void ValidateRoute(TransformRouteValidationContext context)
     {
+        foreach (var unknown in context.Route.FindUnknownMetadata())
+        {
+            context.Errors.Add(new InvalidOperationException(
+                $"Route '{context.Route.RouteId}' has metadata the gateway doesn't know: {unknown}."));
+        }
     }
 
     public void ValidateCluster(TransformClusterValidationContext context)
@@ -23,14 +27,14 @@ internal sealed class ResponseFollowUps : ITransformProvider
     {
         if (SessionForwarding.ReachesIdentity(context.Route))
         {
-            context.AddResponseTransform(DropGatewayCookies);
+            context.AddResponseTransform(KeepIdentityCookies);
         }
         else
         {
             context.AddResponseTransform(DropCookies);
         }
 
-        if (SessionForwarding.ForwardsSession(context.Route))
+        if (context.Route.ForwardsSession())
         {
             context.AddResponseTransform(FollowSessionAsync);
         }
@@ -43,13 +47,11 @@ internal sealed class ResponseFollowUps : ITransformProvider
         return ValueTask.CompletedTask;
     }
 
-    private static ValueTask DropGatewayCookies(ResponseTransformContext context)
+    private static ValueTask KeepIdentityCookies(ResponseTransformContext context)
     {
         var headers = context.HttpContext.Response.Headers;
 
-        headers.SetCookie = headers.SetCookie
-            .Where(header => header is not null && !header.StartsWith(GatewayCookiePrefix, StringComparison.Ordinal))
-            .ToArray();
+        headers.SetCookie = headers.SetCookie.Where(SessionForwarding.IsIdentityCookie).ToArray();
 
         return ValueTask.CompletedTask;
     }

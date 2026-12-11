@@ -2,25 +2,25 @@ using System.Globalization;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Http.HttpResults;
 using OpenIddict.Client.AspNetCore;
+using ReactionLab.Gateway.Budgets;
 using static OpenIddict.Abstractions.OpenIddictConstants;
 
 namespace ReactionLab.Gateway.Sessions;
 
 internal static class SessionEndpoints
 {
+    public const string SignInPath = SessionPath + "/sign-in";
+
+    private const string SessionPath = "/api/v1/session";
     private const string DefaultReturnUrl = "/";
     private const int MaximumReturnUrlLength = 512;
 
     public static IEndpointRouteBuilder MapSessionEndpoints(this IEndpointRouteBuilder app)
     {
-        var group = app.MapGroup("/api/v1/session");
-
-        group.MapGet(string.Empty, GetSessionAsync);
-        group.MapGet("/sign-in", StartSignInAsync).RequireRateLimiting(ClientAddressCeiling.SignInPolicy);
-        group.MapDelete(string.Empty, SignOutAsync);
-
-        app.MapGet(IdentityClient.RedirectionPath, CompleteSignInAsync)
-            .RequireRateLimiting(ClientAddressCeiling.SignInPolicy);
+        app.MapGet(SessionPath, GetSessionAsync);
+        app.MapGet(SignInPath, StartSignInAsync);
+        app.MapGet(IdentityClient.RedirectionPath, CompleteSignInAsync);
+        app.MapDelete(SessionPath, SignOutAsync);
 
         return app;
     }
@@ -123,6 +123,7 @@ internal static class SessionEndpoints
         HttpContext httpContext,
         SessionStore sessions,
         SessionTokens tokens,
+        DeviceCookie deviceCookie,
         TimeProvider timeProvider,
         ILoggerFactory loggerFactory)
     {
@@ -159,6 +160,7 @@ internal static class SessionEndpoints
 
         try
         {
+            deviceCookie.Write(httpContext.Response, session.AccountId);
             SessionCookie.Write(httpContext.Response, await sessions.CreateAsync(session), timeProvider.GetUtcNow());
         }
         catch (Exception ex) when (SessionStore.IsUnreachable(ex))

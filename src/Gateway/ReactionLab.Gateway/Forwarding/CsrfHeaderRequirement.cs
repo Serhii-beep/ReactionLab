@@ -13,10 +13,7 @@ internal static class CsrfHeaderRequirement
     {
         var request = httpContext.Request;
 
-        if (HttpMethods.IsGet(request.Method)
-            || HttpMethods.IsHead(request.Method)
-            || HttpMethods.IsOptions(request.Method)
-            || request.Headers[HeaderName] == HeaderValue)
+        if (request.IsRead() || request.Headers[HeaderName] == HeaderValue)
         {
             return next();
         }

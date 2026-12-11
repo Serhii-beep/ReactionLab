@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using OpenTelemetry;
 using ReactionLab.Gateway;
+using ReactionLab.Gateway.Budgets;
 using ReactionLab.Gateway.Forwarding;
 using ReactionLab.Gateway.Sessions;
 using ReactionLab.Gateway.Tracing;
@@ -17,6 +18,7 @@ builder.AddSessions();
 
 builder.Services.AddErrorContract();
 builder.Services.AddRateLimiter(ClientAddressCeiling.Configure);
+builder.Services.AddRequestBudgets();
 builder.Services.AddReverseProxy()
     .LoadFromConfig(builder.Configuration.GetSection("ReverseProxy"))
     .AddServiceDiscoveryDestinationResolver()
@@ -32,6 +34,7 @@ app.UseErrorContract();
 app.UseHttpsRedirection();
 app.UseRateLimiter();
 app.UseCsrfHeaderRequirement();
+app.UseSignInBudget();
 app.UseAuthentication();
 
 app.MapDefaultEndpoints();

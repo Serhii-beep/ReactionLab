@@ -1,6 +1,7 @@
 using Azure.Storage.Blobs;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using ReactionLab.Web.KeyRings;
 
 namespace ReactionLab.Gateway.Sessions;
 
@@ -13,13 +14,14 @@ internal static class SessionSetup
 
     public static IHostApplicationBuilder AddSessions(this IHostApplicationBuilder builder)
     {
-        builder.AddRedisClient(SessionStoreConnectionName);
+        builder.AddRedisClient(SessionStoreConnectionName, settings => settings.DisableAutoActivation = false);
         builder.AddAzureBlobContainerClient(KeyRingContainerName);
 
         builder.Services.AddDataProtection()
             .SetApplicationName(KeyRingApplicationName)
             .PersistKeysToAzureBlobStorage(services =>
-                services.GetRequiredService<BlobContainerClient>().GetBlobClient(KeyRingBlobName));
+                services.GetRequiredService<BlobContainerClient>().GetBlobClient(KeyRingBlobName))
+            .ShareKeyRingReads();
 
         builder.Services.AddIdentityClient(builder.Configuration);
 

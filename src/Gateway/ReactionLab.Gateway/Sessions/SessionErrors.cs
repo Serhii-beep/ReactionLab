@@ -30,4 +30,9 @@ internal static class SessionErrors
     public static readonly Error CsrfHeaderRequired = Error.Forbidden(
         "Request.CsrfHeaderRequired",
         "A request that changes something needs the X-CSRF header.");
+
+    public static readonly Error MadeInTheBackground = Error.Forbidden(
+        "Request.MadeInTheBackground",
+        "Another site's page or a prefetch can't make this request.");
+
 }
